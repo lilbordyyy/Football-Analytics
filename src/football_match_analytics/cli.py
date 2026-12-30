@@ -29,7 +29,12 @@ from football_match_analytics.pitch import (
 )
 from football_match_analytics.report import generate_match_report
 from football_match_analytics.similarity import find_similar_players, load_events_source
-from football_match_analytics.xg_model import predict_xg, save_model, train_xg_model
+from football_match_analytics.xg_model import (
+    predict_xg,
+    save_model,
+    split_xg_dataset,
+    train_xg_model,
+)
 from football_match_analytics.xt import (
     load_xt_grid,
     save_xt_grid,
@@ -210,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
         events = load_events_from_file(args.events_json)
         shots = extract_shots(events)
         if "is_shootout" in shots.columns:
-            shots = shots.loc[~shots["is_shootout"]]
+            shots = shots.loc[~shots["is_shootout"].eq(True)]
         if args.model == "logreg":
             model, metrics = train_xg_model(shots)
             results = [("baseline", model, metrics)]
@@ -234,10 +239,11 @@ def main(argv: list[str] | None = None) -> int:
             saved = save_model(selected_model, Path(args.out_model))
             print(f"Saved model to {saved}")
         if args.calibration_out:
-            preds = predict_xg(selected_model, shots)
-            sb_xg = shots["statsbomb_xg"] if "statsbomb_xg" in shots.columns else None
+            _, eval_shots = split_xg_dataset(shots)
+            preds = predict_xg(selected_model, eval_shots)
+            sb_xg = eval_shots["statsbomb_xg"] if "statsbomb_xg" in eval_shots.columns else None
             cal_path = render_calibration_curve(
-                shots["is_goal"],
+                eval_shots["is_goal"],
                 preds,
                 args.calibration_out,
                 statsbomb_xg=sb_xg,

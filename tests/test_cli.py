@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+from sklearn.metrics import brier_score_loss
+
 from football_match_analytics.cli import main
 
 FIXTURE = str(Path(__file__).parent / "fixtures" / "sample_match_events.json")
@@ -120,6 +122,35 @@ def test_cli_train_xg_both_and_calibration(tmp_path: Path, capsys) -> None:
     assert "brier=" in out
     assert cal_path.is_file()
     assert cal_path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_cli_train_xg_calibration_uses_held_out_test_split(
+    monkeypatch, tmp_path: Path, capsys
+) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_render_calibration(y_true, model_probs, output_path, **kwargs):
+        captured["y_true"] = list(y_true)
+        captured["model_probs"] = list(model_probs)
+        captured["statsbomb_xg"] = (
+            list(kwargs["statsbomb_xg"]) if kwargs.get("statsbomb_xg") is not None else None
+        )
+        return Path(output_path)
+
+    monkeypatch.setattr(
+        "football_match_analytics.cli.render_calibration_curve", fake_render_calibration
+    )
+    cal_path = tmp_path / "cal.png"
+    code = main(["train-xg", FIXTURE, "--model", "logreg", "--calibration-out", str(cal_path)])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    # 36 shots in fixture with default 0.25 test_size -> 9 held-out test shots
+    assert len(captured["y_true"]) == 9
+    assert len(captured["model_probs"]) == 9
+    assert len(captured["statsbomb_xg"]) == 9
+    cal_brier = round(float(brier_score_loss(captured["y_true"], captured["model_probs"])), 4)
+    assert f"brier={cal_brier}" in out
 
 
 def test_cli_xt_train_save_and_load(tmp_path: Path, capsys) -> None:

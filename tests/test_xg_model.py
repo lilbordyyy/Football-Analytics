@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from football_match_analytics.events import extract_shots
@@ -75,3 +76,40 @@ def test_xg_models_handle_partial_and_legacy_freeze_frame_columns() -> None:
         preds = predict_xg(model, legacy)
         assert len(preds) == len(legacy)
         assert ((preds >= 0.0) & (preds <= 1.0)).all()
+
+
+def test_train_xg_handles_single_goal_match_and_small_test_size() -> None:
+    shots = extract_shots(load_events_from_file(FIXTURE))
+    single_goal_match = pd.concat(
+        [shots[shots["is_goal"] == 1].head(1), shots[shots["is_goal"] == 0].head(14)],
+        ignore_index=True,
+    )
+
+    for model_type in ("logreg", "hgb"):
+        model, metrics = train_xg_model(
+            single_goal_match, test_size=0.25, random_state=42, model_type=model_type
+        )
+        assert list(model.named_steps["clf"].classes_) == [0, 1]
+        assert metrics["n_train"] + metrics["n_test"] == len(single_goal_match)
+        preds = predict_xg(model, single_goal_match)
+        assert ((preds >= 0.0) & (preds <= 1.0)).all()
+
+    two_goal_match = pd.concat(
+        [shots[shots["is_goal"] == 1].head(2), shots[shots["is_goal"] == 0].head(8)],
+        ignore_index=True,
+    )
+    model, metrics = train_xg_model(two_goal_match, test_size=0.1, random_state=42)
+    assert list(model.named_steps["clf"].classes_) == [0, 1]
+    assert metrics["n_train"] == 9
+    assert metrics["n_test"] == 1
+
+    nullable_flags = shots.copy()
+    nullable_flags["under_pressure"] = nullable_flags["under_pressure"].astype("object")
+    nullable_flags.loc[nullable_flags.index[0], "under_pressure"] = None
+    model_null, _ = train_xg_model(nullable_flags, random_state=42)
+    assert len(predict_xg(model_null, nullable_flags)) == len(nullable_flags)
+
+    with pytest.raises(ValueError, match="test_size"):
+        train_xg_model(shots, test_size=0.0)
+    with pytest.raises(ValueError, match="test_size"):
+        train_xg_model(shots, test_size=1.0)
