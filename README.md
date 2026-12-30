@@ -1,16 +1,16 @@
 <div align="center">
 
-# Football-Match-Analytics
+# Football-Analytics
 
 <p><strong>Explore StatsBomb Open Data matches, train a baseline xG model, and export dark-mode shot maps offline.</strong></p>
 
-[![CI](https://img.shields.io/github/actions/workflow/status/lilbordyyy/Football-Match-Analytics/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0D1117&color=161B22)](https://github.com/lilbordyyy/Football-Match-Analytics/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/lilbordyyy/Football-Analytics/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0D1117&color=161B22)](https://github.com/lilbordyyy/Football-Analytics/actions/workflows/ci.yml)
 ![Platform](https://img.shields.io/badge/Platform-Python%203.11%2B-161B22?style=flat-square&labelColor=0D1117)
 [![License](https://img.shields.io/badge/License-MIT-161B22?style=flat-square&labelColor=0D1117)](LICENSE)
 
 <p><a href="#quick-start">Quick Start</a> · <a href="#faq">FAQ</a> · <a href="#guides">Guides</a> · <a href="#license">License</a></p>
 
-<img src="docs/hero-preview.svg" width="860" alt="Football-Match-Analytics offline pipeline and CLI preview">
+<img src="docs/hero-preview.svg" width="860" alt="Football-Analytics offline pipeline and CLI preview">
 
 </div>
 
@@ -29,8 +29,8 @@
 Install dependencies with [uv](https://docs.astral.sh/uv/):
 
 ```powershell
-git clone https://github.com/lilbordyyy/Football-Match-Analytics.git
-cd Football-Match-Analytics
+git clone https://github.com/lilbordyyy/Football-Analytics.git
+cd Football-Analytics
 uv sync --extra dev
 uv run fma analyze tests/fixtures/sample_match_events.json
 uv run fma train-xg tests/fixtures/sample_match_events.json --model both --calibration-out outputs/calibration.png

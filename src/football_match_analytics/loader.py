@@ -78,7 +78,7 @@ def fetch_json_cached(
         return load_events_from_file(target)
 
     url = f"{STATSBOMB_BASE_URL}/{rel}"
-    req = urllib.request.Request(url, headers={"User-Agent": "football-match-analytics/0.1"})
+    req = urllib.request.Request(url, headers={"User-Agent": "football-analytics/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         payload = resp.read().decode("utf-8")
 

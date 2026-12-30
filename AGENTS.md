@@ -1,4 +1,4 @@
-# Agent Instructions (Football-Match-Analytics)
+# Agent Instructions (Football-Analytics)
 
 - Use short-lived branches and Pull Requests (`Issue -> branch -> PR -> squash-merge -> main`). Never force-push to `main`.
 - Issue & PR standard: capitalized prefix (`Feat:`, `Fix:`, `Perf:`, `Docs:`, `Chore:`, `Test:`, `Refactor:`, `Security:`, max ~60 chars), max 2 labels, short bodies (Issues: **Problem/Goal/Done when**; PRs: `Closes #N` + **What & why** + **Verification**).

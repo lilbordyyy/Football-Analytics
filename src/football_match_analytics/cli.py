@@ -1,4 +1,4 @@
-"""Command-line interface (`fma`) for Football-Match-Analytics."""
+"""Command-line interface (`fma`) for Football-Analytics."""
 
 from __future__ import annotations
 
