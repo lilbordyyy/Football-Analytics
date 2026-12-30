@@ -190,6 +190,9 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         for flag, attr in (
+            ("--match-id", "match_id"),
+            ("--competition-id", "competition_id"),
+            ("--season-id", "season_id"),
             ("--min-passes", "min_passes"),
             ("--max-workers", "max_workers"),
             ("--limit", "limit"),
@@ -201,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError(f"{flag} must be >= 1")
 
         return _dispatch_command(args)
-    except (FileNotFoundError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         print(str(exc))
         return 1
 

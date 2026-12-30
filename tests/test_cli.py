@@ -294,6 +294,25 @@ def test_cli_rejects_non_positive_numeric_flags(tmp_path: Path, capsys) -> None:
             "--max-workers",
             "0",
         ],
+        ["fetch", "--match-id", "0", "--cache-dir", str(tmp_path)],
+        [
+            "fetch-competition",
+            "--competition-id",
+            "0",
+            "--season-id",
+            "106",
+            "--cache-dir",
+            str(tmp_path),
+        ],
+        [
+            "fetch-competition",
+            "--competition-id",
+            "43",
+            "--season-id",
+            "-1",
+            "--cache-dir",
+            str(tmp_path),
+        ],
     ]
     for argv in cases:
         code = main(argv)
@@ -302,3 +321,34 @@ def test_cli_rejects_non_positive_numeric_flags(tmp_path: Path, capsys) -> None:
         assert "Traceback" not in captured.out
         assert "Traceback" not in captured.err
         assert ">= 1" in captured.out
+
+
+def test_cli_handles_network_errors_cleanly(tmp_path: Path, capsys) -> None:
+    import urllib.error
+
+    with patch(
+        "football_match_analytics.loader.urllib.request.urlopen",
+        side_effect=urllib.error.URLError("offline"),
+    ):
+        code = main(["fetch", "--match-id", "3869685", "--cache-dir", str(tmp_path)])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "Traceback" not in captured.out
+    assert "Traceback" not in captured.err
+    assert "offline" in captured.out
+
+    http_err = urllib.error.HTTPError(
+        "https://example.invalid/competitions.json", 404, "Not Found", {}, None
+    )
+    try:
+        with patch(
+            "football_match_analytics.loader.urllib.request.urlopen",
+            side_effect=http_err,
+        ):
+            code_http = main(["search", "Argentina", "--refresh", "--cache-dir", str(tmp_path)])
+    finally:
+        http_err.close()
+    captured_http = capsys.readouterr()
+    assert code_http == 1
+    assert "Traceback" not in captured_http.out
+    assert "404" in captured_http.out

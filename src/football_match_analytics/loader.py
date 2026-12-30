@@ -17,6 +17,20 @@ if TYPE_CHECKING:
 
 STATSBOMB_BASE_URL = "https://raw.githubusercontent.com/statsbomb/open-data/master/data"
 INDEX_DB_FILENAME = "cache_index.sqlite"
+_SQLITE_INT64_MAX = (1 << 63) - 1
+
+
+def _safe_text(value: Any) -> str:
+    return "" if value is None else str(value)
+
+
+def _casefold_text(value: Any) -> str:
+    return "" if value is None else str(value).casefold()
+
+
+def _require_positive_id(name: str, value: int) -> None:
+    if isinstance(value, bool) or value < 1:
+        raise ValueError(f"{name} must be >= 1")
 
 
 def load_events_from_file(path: Path | str) -> list[dict[str, Any]]:
@@ -104,6 +118,8 @@ def fetch_matches(
     force: bool = False,
 ) -> list[dict[str, Any]]:
     """Fetch matches for a StatsBomb competition and season."""
+    _require_positive_id("competition_id", competition_id)
+    _require_positive_id("season_id", season_id)
     rel_path = f"matches/{competition_id}/{season_id}.json"
     matches = fetch_json_cached(
         rel_path,
@@ -111,13 +127,13 @@ def fetch_matches(
         force=force,
     )
     source_file = Path(cache_dir) / rel_path
-    _upsert_matches_index(
-        cache_dir,
-        matches,
-        source_entry=(f"{competition_id}/{season_id}.json", source_file)
-        if source_file.is_file()
-        else None,
-    )
+    if source_file.is_file():
+        sync_cache_index(
+            cache_dir,
+            preloaded={f"{competition_id}/{season_id}.json": matches},
+        )
+    else:
+        _upsert_matches_index(cache_dir, matches)
     return matches
 
 
@@ -127,6 +143,7 @@ def fetch_match_events(
     force: bool = False,
 ) -> list[dict[str, Any]]:
     """Fetch events JSON for a StatsBomb match ID."""
+    _require_positive_id("match_id", match_id)
     return fetch_json_cached(f"events/{match_id}.json", cache_dir=cache_dir, force=force)
 
 
@@ -175,11 +192,11 @@ def _extract_match_row(match: dict[str, Any]) -> tuple[Any, ...] | None:
         int(match_id),
         comp.get("competition_id") if isinstance(comp, dict) else None,
         season.get("season_id") if isinstance(season, dict) else None,
-        str(comp.get("competition_name", "") if isinstance(comp, dict) else comp),
-        str(season.get("season_name", "") if isinstance(season, dict) else season),
-        str(match.get("match_date", "")),
-        str(home.get("home_team_name", "") if isinstance(home, dict) else home),
-        str(away.get("away_team_name", "") if isinstance(away, dict) else away),
+        _safe_text(comp.get("competition_name") if isinstance(comp, dict) else comp),
+        _safe_text(season.get("season_name") if isinstance(season, dict) else season),
+        _safe_text(match.get("match_date")),
+        _safe_text(home.get("home_team_name") if isinstance(home, dict) else home),
+        _safe_text(away.get("away_team_name") if isinstance(away, dict) else away),
         match.get("home_score"),
         match.get("away_score"),
     )
@@ -199,7 +216,7 @@ def _upsert_matches_index(
         rel_key, source_file = source_entry
         if source_file.is_file():
             st = source_file.stat()
-            source_row = (rel_key, st.st_mtime_ns, st.st_size, st.st_ino)
+            source_row = (rel_key, st.st_mtime_ns, st.st_size, st.st_ino & _SQLITE_INT64_MAX)
     conn = sqlite3.connect(db_path)
     try:
         with conn:
@@ -246,18 +263,22 @@ def _scan_match_files(base: Path) -> dict[str, tuple[Path, int, int, int]]:
                         or not season_entry.is_file()
                     ):
                         continue
-                    st = season_entry.stat()
+                    st = os.stat(season_entry.path)
                     rel_key = f"{comp_name}/{season_entry.name}"
                     found[rel_key] = (
                         Path(season_entry.path),
                         st.st_mtime_ns,
                         st.st_size,
-                        st.st_ino,
+                        st.st_ino & _SQLITE_INT64_MAX,
                     )
     return found
 
 
-def _sync_cache_index_conn(conn: sqlite3.Connection, base: Path) -> None:
+def _sync_cache_index_conn(
+    conn: sqlite3.Connection,
+    base: Path,
+    preloaded: dict[str, list[dict[str, Any]]] | None = None,
+) -> None:
     """Incrementally sync cached matches/*/*.json files into an open SQLite connection."""
     disk_files = _scan_match_files(base)
     recorded: dict[str, tuple[int, int, int]] | None = None
@@ -297,7 +318,12 @@ def _sync_cache_index_conn(conn: sqlite3.Connection, base: Path) -> None:
     source_rows: list[tuple[str, int, int, int]] = []
     for rel_key in keys_to_load:
         file_path, mt, sz, ino = disk_files[rel_key]
-        for match in load_events_from_file(file_path):
+        match_items = (
+            preloaded[rel_key]
+            if preloaded is not None and rel_key in preloaded
+            else load_events_from_file(file_path)
+        )
+        for match in match_items:
             row = _extract_match_row(match)
             if row is not None:
                 rows_to_upsert.append(row)
@@ -328,14 +354,17 @@ def _sync_cache_index_conn(conn: sqlite3.Connection, base: Path) -> None:
             )
 
 
-def sync_cache_index(cache_dir: Path | str = Path("data/raw")) -> Path:
+def sync_cache_index(
+    cache_dir: Path | str = Path("data/raw"),
+    preloaded: dict[str, list[dict[str, Any]]] | None = None,
+) -> Path:
     """Rebuild/update the SQLite match index from cached matches/*/*.json files."""
     base = Path(cache_dir)
     db_path = _index_db_path(base)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(db_path)
     try:
-        _sync_cache_index_conn(conn, base)
+        _sync_cache_index_conn(conn, base, preloaded=preloaded)
     finally:
         conn.close()
     return db_path
@@ -349,6 +378,8 @@ def fetch_competition_events(
     force: bool = False,
 ) -> dict[str, Any]:
     """Fetch all match event JSONs for a competition season in parallel."""
+    _require_positive_id("competition_id", competition_id)
+    _require_positive_id("season_id", season_id)
     if max_workers < 1:
         raise ValueError("max_workers must be >= 1")
 
@@ -423,7 +454,7 @@ def search_cached_matches(
         return pd.DataFrame(columns=columns)
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    needle = query.strip().lower()
+    needle = query.strip().casefold()
     sql = """
         SELECT match_id, match_date, competition, season,
                home_team, away_team, home_score, away_score
@@ -432,10 +463,10 @@ def search_cached_matches(
     params: list[Any] = []
     if needle:
         sql += """
-            WHERE instr(lower(competition), ?) > 0
-               OR instr(lower(season), ?) > 0
-               OR instr(lower(home_team), ?) > 0
-               OR instr(lower(away_team), ?) > 0
+            WHERE instr(py_casefold(competition), ?) > 0
+               OR instr(py_casefold(season), ?) > 0
+               OR instr(py_casefold(home_team), ?) > 0
+               OR instr(py_casefold(away_team), ?) > 0
                OR instr(CAST(match_id AS TEXT), ?) > 0
         """
         params.extend([needle] * 5)
@@ -446,6 +477,7 @@ def search_cached_matches(
 
     conn = sqlite3.connect(db_path)
     try:
+        conn.create_function("py_casefold", 1, _casefold_text)
         _sync_cache_index_conn(conn, base)
         rows = conn.execute(sql, params).fetchall()
     finally:
@@ -484,13 +516,13 @@ def search_cached_competitions(
         return pd.DataFrame(columns=columns)
 
     competitions = load_events_from_file(comp_file)
-    needle = query.strip().lower()
+    needle = query.strip().casefold()
     records: list[dict[str, Any]] = []
     for item in competitions:
-        comp_name = str(item.get("competition_name", ""))
-        season_name = str(item.get("season_name", ""))
-        country_name = str(item.get("country_name", ""))
-        haystack = f"{comp_name} {season_name} {country_name}".lower()
+        comp_name = _safe_text(item.get("competition_name"))
+        season_name = _safe_text(item.get("season_name"))
+        country_name = _safe_text(item.get("country_name"))
+        haystack = f"{comp_name} {season_name} {country_name}".casefold()
         if not needle or needle in haystack:
             records.append(
                 {

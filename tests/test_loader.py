@@ -13,6 +13,8 @@ from football_match_analytics.loader import (
     _write_json_atomic,
     fetch_competition_events,
     fetch_json_cached,
+    fetch_match_events,
+    fetch_matches,
     load_events_from_file,
     search_cached_competitions,
     search_cached_matches,
@@ -223,14 +225,14 @@ def test_search_cached_matches_incremental_sync_tracks_changes_and_deletions(
     assert after_delete.empty
 
 
-def test_search_cached_matches_upgrades_legacy_index_and_detects_edits(tmp_path: Path) -> None:
+def test_sync_upgrades_legacy_index_and_tracks_edits(tmp_path: Path) -> None:
     import sqlite3
 
     matches_file = tmp_path / "matches" / "43" / "106.json"
     matches_file.parent.mkdir(parents=True)
     matches_file.write_text(json.dumps(_sample_matches_payload()), encoding="utf-8")
 
-    # Simulate legacy cache_index.sqlite created before index_sources existed
+    # Simulate legacy cache_index.sqlite created before index_sources existed with a stale row
     db_path = tmp_path / INDEX_DB_FILENAME
     conn = sqlite3.connect(db_path)
     try:
@@ -251,13 +253,21 @@ def test_search_cached_matches_upgrades_legacy_index_and_detects_edits(tmp_path:
                 )
                 """
             )
+            conn.execute(
+                """
+                INSERT INTO matches (
+                    match_id, competition_id, season_id, competition, season,
+                    match_date, home_team, away_team, home_score, away_score
+                ) VALUES (9999, 1, 1, 'Old', '2000', '2000-01-01', 'X', 'Y', 0, 0)
+                """
+            )
     finally:
         conn.close()
 
-    upgraded = search_cached_matches("argentina", cache_dir=tmp_path)
-    assert len(upgraded) == 1
+    upgraded = search_cached_matches("", cache_dir=tmp_path)
+    assert list(upgraded["match_id"]) == [1001, 1002]
 
-    # Updating the match file on disk triggers re-indexing
+    # Appending a match on disk triggers re-indexing
     updated_payload = _sample_matches_payload()
     updated_payload.append(
         {
@@ -273,8 +283,180 @@ def test_search_cached_matches_upgrades_legacy_index_and_detects_edits(tmp_path:
     )
     matches_file.write_text(json.dumps(updated_payload), encoding="utf-8")
     refreshed = search_cached_matches("1003", cache_dir=tmp_path)
-    assert len(refreshed) == 1
-    assert int(refreshed.iloc[0]["match_id"]) == 1003
+    assert list(refreshed["match_id"]) == [1003]
+
+    # Removing matches from the cached file purges stale rows from SQLite
+    matches_file.write_text(json.dumps([_sample_matches_payload()[0]]), encoding="utf-8")
+    after_prune = search_cached_matches("", cache_dir=tmp_path)
+    assert list(after_prune["match_id"]) == [1001]
+
+
+def test_fetch_matches_syncs_consistently_and_purges_stale_rows(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import sqlite3
+
+    class _FakeResp:
+        def __init__(self, body: list[dict]) -> None:
+            self._body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self) -> bytes:
+            return json.dumps(self._body).encode("utf-8")
+
+    # Seed a legacy DB with a stale row and no index_sources table before fetch_matches runs
+    db_path = tmp_path / INDEX_DB_FILENAME
+    conn = sqlite3.connect(db_path)
+    try:
+        with conn:
+            conn.execute(
+                """
+                CREATE TABLE matches (
+                    match_id INTEGER PRIMARY KEY,
+                    competition_id INTEGER,
+                    season_id INTEGER,
+                    competition TEXT NOT NULL,
+                    season TEXT NOT NULL,
+                    match_date TEXT NOT NULL,
+                    home_team TEXT NOT NULL,
+                    away_team TEXT NOT NULL,
+                    home_score INTEGER,
+                    away_score INTEGER
+                )
+                """
+            )
+            conn.execute(
+                """
+                INSERT INTO matches (
+                    match_id, competition_id, season_id, competition, season,
+                    match_date, home_team, away_team, home_score, away_score
+                ) VALUES (9999, 1, 1, 'Old', '2000', '2000-01-01', 'X', 'Y', 0, 0)
+                """
+            )
+    finally:
+        conn.close()
+
+    full_payload = _sample_matches_payload()
+    with patch(
+        "football_match_analytics.loader.urllib.request.urlopen",
+        return_value=_FakeResp(full_payload),
+    ):
+        fetch_matches(43, 106, cache_dir=tmp_path, force=True)
+
+    # Legacy stale row must already be purged in SQLite
+    conn = sqlite3.connect(db_path)
+    try:
+        indexed_ids = [r[0] for r in conn.execute("SELECT match_id FROM matches ORDER BY 1")]
+    finally:
+        conn.close()
+    assert indexed_ids == [1001, 1002]
+
+    # Force-refetch with fewer matches must purge removed match_id immediately
+    pruned_payload = [full_payload[0]]
+    with patch(
+        "football_match_analytics.loader.urllib.request.urlopen",
+        return_value=_FakeResp(pruned_payload),
+    ):
+        fetch_matches(43, 106, cache_dir=tmp_path, force=True)
+
+    conn = sqlite3.connect(db_path)
+    try:
+        indexed_after = [r[0] for r in conn.execute("SELECT match_id FROM matches ORDER BY 1")]
+    finally:
+        conn.close()
+    assert indexed_after == [1001]
+
+    # Subsequent search must not re-parse unchanged JSON on disk (consistent stat metadata)
+    monkeypatch.setattr(
+        "football_match_analytics.loader.load_events_from_file",
+        lambda _p: (_ for _ in ()).throw(AssertionError("should not re-read unchanged JSON")),
+    )
+    found = search_cached_matches("argentina", cache_dir=tmp_path)
+    assert list(found["match_id"]) == [1001]
+
+
+def test_search_cached_handles_unicode_casefold_and_null_metadata(tmp_path: Path) -> None:
+    matches_file = tmp_path / "matches" / "7" / "27.json"
+    matches_file.parent.mkdir(parents=True)
+    matches_file.write_text(
+        json.dumps(
+            [
+                {
+                    "match_id": 2001,
+                    "match_date": "2015-08-15",
+                    "competition": {"competition_id": 7, "competition_name": "Ligue 1"},
+                    "season": {"season_id": 27, "season_name": "2015/2016"},
+                    "home_team": {"home_team_name": "Saint-Étienne"},
+                    "away_team": {"away_team_name": "Évian Thonon Gaillard"},
+                    "home_score": 2,
+                    "away_score": 1,
+                },
+                {
+                    "match_id": 2002,
+                    "match_date": None,
+                    "competition": {"competition_id": 7, "competition_name": None},
+                    "season": {"season_id": 27, "season_name": None},
+                    "home_team": {"home_team_name": None},
+                    "away_team": {"away_team_name": "Lyon"},
+                    "home_score": None,
+                    "away_score": None,
+                },
+            ]
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "competitions.json").write_text(
+        json.dumps(
+            [
+                {
+                    "competition_id": 7,
+                    "season_id": 27,
+                    "competition_name": "Élite Ligue",
+                    "season_name": None,
+                    "country_name": None,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    assert list(search_cached_matches("Saint-Étienne", cache_dir=tmp_path)["match_id"]) == [2001]
+    assert list(search_cached_matches("saint-étienne", cache_dir=tmp_path)["match_id"]) == [2001]
+    assert list(search_cached_matches("ÉVIAN", cache_dir=tmp_path)["match_id"]) == [2001]
+    assert search_cached_matches("none", cache_dir=tmp_path).empty
+
+    lyon = search_cached_matches("lyon", cache_dir=tmp_path).iloc[0]
+    assert lyon["date"] == ""
+    assert lyon["competition"] == ""
+    assert lyon["season"] == ""
+    assert lyon["home_team"] == ""
+
+    assert len(search_cached_competitions("élite", cache_dir=tmp_path)) == 1
+    assert search_cached_competitions("none", cache_dir=tmp_path).empty
+    comp_row = search_cached_competitions("élite", cache_dir=tmp_path).iloc[0]
+    assert comp_row["season"] == ""
+    assert comp_row["country"] == ""
+
+
+@pytest.mark.parametrize("bad_id", [0, -5])
+def test_fetch_helpers_reject_non_positive_ids(tmp_path: Path, bad_id: int) -> None:
+    with patch("football_match_analytics.loader.urllib.request.urlopen") as mock_open:
+        with pytest.raises(ValueError, match=">= 1"):
+            fetch_match_events(bad_id, cache_dir=tmp_path)
+        with pytest.raises(ValueError, match=">= 1"):
+            fetch_matches(bad_id, 106, cache_dir=tmp_path)
+        with pytest.raises(ValueError, match=">= 1"):
+            fetch_matches(43, bad_id, cache_dir=tmp_path)
+        with pytest.raises(ValueError, match=">= 1"):
+            fetch_competition_events(bad_id, 106, cache_dir=tmp_path)
+        with pytest.raises(ValueError, match=">= 1"):
+            fetch_competition_events(43, bad_id, cache_dir=tmp_path)
+    mock_open.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -306,42 +488,6 @@ def test_scan_match_files_ignores_dotfiles(tmp_path: Path) -> None:
 
     df = search_cached_matches("", cache_dir=tmp_path)
     assert len(df) == 2
-
-
-def test_sync_purges_stale_rows_on_edit_and_legacy_upgrade(tmp_path: Path) -> None:
-    import sqlite3
-
-    matches_file = tmp_path / "matches" / "43" / "106.json"
-    matches_file.parent.mkdir(parents=True)
-    matches_file.write_text(json.dumps(_sample_matches_payload()), encoding="utf-8")
-
-    # Initial index has 1001 and 1002
-    assert len(search_cached_matches("", cache_dir=tmp_path)) == 2
-
-    # Rewrite file removing match 1002 -> stale row must be purged
-    matches_file.write_text(json.dumps([_sample_matches_payload()[0]]), encoding="utf-8")
-    after_edit = search_cached_matches("", cache_dir=tmp_path)
-    assert list(after_edit["match_id"]) == [1001]
-
-    # Legacy DB with stale row 9999 and no index_sources table
-    db_path = tmp_path / INDEX_DB_FILENAME
-    conn = sqlite3.connect(db_path)
-    try:
-        with conn:
-            conn.execute("DROP TABLE index_sources")
-            conn.execute(
-                """
-                INSERT INTO matches (
-                    match_id, competition_id, season_id, competition, season,
-                    match_date, home_team, away_team, home_score, away_score
-                ) VALUES (9999, 1, 1, 'Old', '2000', '2000-01-01', 'X', 'Y', 0, 0)
-                """
-            )
-    finally:
-        conn.close()
-
-    after_upgrade = search_cached_matches("", cache_dir=tmp_path)
-    assert list(after_upgrade["match_id"]) == [1001]
 
 
 def test_fetch_competition_events_deduplicates_match_ids(tmp_path: Path) -> None:
