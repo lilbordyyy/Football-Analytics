@@ -8,7 +8,15 @@ from unittest.mock import patch
 
 import pytest
 
-from football_match_analytics.loader import fetch_json_cached, load_events_from_file
+from football_match_analytics.loader import (
+    INDEX_DB_FILENAME,
+    _write_json_atomic,
+    fetch_competition_events,
+    fetch_json_cached,
+    load_events_from_file,
+    search_cached_competitions,
+    search_cached_matches,
+)
 
 
 def test_load_events_from_file_valid(tmp_path: Path) -> None:
@@ -57,3 +65,134 @@ def test_fetch_json_cached_downloads_and_persists(tmp_path: Path) -> None:
         data = fetch_json_cached("events/123.json", cache_dir=tmp_path)
     assert data == [{"id": "remote-1"}]
     assert (tmp_path / "events" / "123.json").is_file()
+
+
+def _sample_matches_payload() -> list[dict]:
+    return [
+        {
+            "match_id": 1001,
+            "match_date": "2022-12-18",
+            "competition": {"competition_id": 43, "competition_name": "FIFA World Cup"},
+            "season": {"season_id": 106, "season_name": "2022"},
+            "home_team": {"home_team_name": "Argentina"},
+            "away_team": {"away_team_name": "France"},
+            "home_score": 3,
+            "away_score": 3,
+        },
+        {
+            "match_id": 1002,
+            "match_date": "2022-12-17",
+            "competition": {"competition_id": 43, "competition_name": "FIFA World Cup"},
+            "season": {"season_id": 106, "season_name": "2022"},
+            "home_team": {"home_team_name": "Croatia"},
+            "away_team": {"away_team_name": "Morocco"},
+            "home_score": 2,
+            "away_score": 1,
+        },
+    ]
+
+
+def test_write_json_atomic_cleans_temp_on_error(tmp_path: Path) -> None:
+    target = tmp_path / "atomic.json"
+    target.write_text(json.dumps([{"ok": True}]), encoding="utf-8")
+
+    with pytest.raises(TypeError):
+        _write_json_atomic(target, [{"bad": object()}])
+
+    assert json.loads(target.read_text(encoding="utf-8")) == [{"ok": True}]
+    assert [p.name for p in tmp_path.iterdir()] == ["atomic.json"]
+
+
+def test_fetch_competition_events_parallel_and_skips_cached(tmp_path: Path) -> None:
+    cached_event = tmp_path / "events" / "1001.json"
+    cached_event.parent.mkdir(parents=True)
+    cached_event.write_text(json.dumps([{"id": "cached-1001"}]), encoding="utf-8")
+
+    matches_payload = _sample_matches_payload()
+    requested_urls: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, body: list[dict]) -> None:
+            self._body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self) -> bytes:
+            return json.dumps(self._body).encode("utf-8")
+
+    def fake_urlopen(req, timeout=20):
+        url = req.full_url
+        requested_urls.append(url)
+        if url.endswith("matches/43/106.json"):
+            return _FakeResp(matches_payload)
+        if url.endswith("events/1002.json"):
+            return _FakeResp([{"id": "remote-1002"}])
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    with patch("football_match_analytics.loader.urllib.request.urlopen", side_effect=fake_urlopen):
+        summary = fetch_competition_events(43, 106, cache_dir=tmp_path, max_workers=2)
+
+    assert summary["total_matches"] == 2
+    assert summary["fetched"] == 1
+    assert summary["skipped"] == 1
+    assert (tmp_path / INDEX_DB_FILENAME).is_file()
+    assert (tmp_path / "events" / "1002.json").is_file()
+    assert any(u.endswith("matches/43/106.json") for u in requested_urls)
+    assert any(u.endswith("events/1002.json") for u in requested_urls)
+    assert not any(u.endswith("events/1001.json") for u in requested_urls)
+
+
+def test_fetch_competition_events_invalid_workers(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="max_workers"):
+        fetch_competition_events(43, 106, cache_dir=tmp_path, max_workers=0)
+
+
+def test_search_cached_matches_and_competitions_offline(tmp_path: Path) -> None:
+    matches_file = tmp_path / "matches" / "43" / "106.json"
+    matches_file.parent.mkdir(parents=True)
+    matches_file.write_text(json.dumps(_sample_matches_payload()), encoding="utf-8")
+
+    event_1001 = tmp_path / "events" / "1001.json"
+    event_1001.parent.mkdir(parents=True)
+    event_1001.write_text(json.dumps([{"id": "e1"}]), encoding="utf-8")
+
+    comps_file = tmp_path / "competitions.json"
+    comps_file.write_text(
+        json.dumps(
+            [
+                {
+                    "competition_id": 43,
+                    "season_id": 106,
+                    "competition_name": "FIFA World Cup",
+                    "season_name": "2022",
+                    "country_name": "International",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    by_team = search_cached_matches("argentina", cache_dir=tmp_path)
+    assert len(by_team) == 1
+    assert int(by_team.iloc[0]["match_id"]) == 1001
+    assert by_team.iloc[0]["score"] == "3 - 3"
+    assert bool(by_team.iloc[0]["cached"]) is True
+
+    by_comp = search_cached_matches("world cup", cache_dir=tmp_path)
+    assert len(by_comp) == 2
+    assert list(by_comp["match_id"]) == [1001, 1002]
+    assert bool(by_comp.iloc[1]["cached"]) is False
+
+    comps = search_cached_competitions("world cup", cache_dir=tmp_path)
+    assert len(comps) == 1
+    assert int(comps.iloc[0]["competition_id"]) == 43
+
+
+def test_search_cached_matches_empty_cache(tmp_path: Path) -> None:
+    df = search_cached_matches("Argentina", cache_dir=tmp_path)
+    assert df.empty
+    assert "match_id" in df.columns

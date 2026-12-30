@@ -13,7 +13,14 @@ from football_match_analytics.events import (
     extract_shots,
     summarize_match,
 )
-from football_match_analytics.loader import fetch_match_events, load_events_from_file
+from football_match_analytics.loader import (
+    fetch_competition_events,
+    fetch_competitions,
+    fetch_match_events,
+    load_events_from_file,
+    search_cached_competitions,
+    search_cached_matches,
+)
 from football_match_analytics.pitch import (
     render_calibration_curve,
     render_pass_network,
@@ -77,6 +84,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_fetch.add_argument("--match-id", type=int, required=True, help="StatsBomb match ID.")
     p_fetch.add_argument("--cache-dir", default="data/raw", help="Local cache directory.")
     p_fetch.add_argument("--force", action="store_true", help="Re-download even if cached.")
+
+    p_fetch_comp = sub.add_parser(
+        "fetch-competition",
+        help="Download and cache all match events for a competition season in parallel.",
+    )
+    p_fetch_comp.add_argument(
+        "--competition-id", type=int, required=True, help="StatsBomb competition ID."
+    )
+    p_fetch_comp.add_argument("--season-id", type=int, required=True, help="StatsBomb season ID.")
+    p_fetch_comp.add_argument("--cache-dir", default="data/raw", help="Local cache directory.")
+    p_fetch_comp.add_argument(
+        "--max-workers", type=int, default=4, help="Parallel download workers (default: 4)."
+    )
+    p_fetch_comp.add_argument("--force", action="store_true", help="Re-download even if cached.")
+
+    p_search = sub.add_parser(
+        "search",
+        help="Search cached StatsBomb competitions and matches by team or tournament.",
+    )
+    p_search.add_argument("query", help="Team, competition, or season substring to search.")
+    p_search.add_argument("--cache-dir", default="data/raw", help="Local cache directory.")
+    p_search.add_argument("--limit", type=int, default=25, help="Maximum rows to print.")
+    p_search.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Fetch competitions.json from StatsBomb before searching.",
+    )
 
     p_xt = sub.add_parser("xt", help="Compute 12x8 Expected Threat (xT) and top contributors.")
     p_xt.add_argument("events_json", help="Path to a StatsBomb events JSON file.")
@@ -170,6 +204,39 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "fetch":
         events = fetch_match_events(args.match_id, cache_dir=args.cache_dir, force=args.force)
         print(f"Cached {len(events)} events for match {args.match_id} in {args.cache_dir}")
+        return 0
+
+    if args.command == "fetch-competition":
+        summary = fetch_competition_events(
+            args.competition_id,
+            args.season_id,
+            cache_dir=args.cache_dir,
+            max_workers=args.max_workers,
+            force=args.force,
+        )
+        print(
+            f"Competition {summary['competition_id']} season {summary['season_id']} | "
+            f"total={summary['total_matches']} fetched={summary['fetched']} "
+            f"skipped={summary['skipped']} cache={summary['cache_dir']}"
+        )
+        return 0
+
+    if args.command == "search":
+        if args.refresh:
+            fetch_competitions(cache_dir=args.cache_dir, force=True)
+        matches_df = search_cached_matches(args.query, cache_dir=args.cache_dir, limit=args.limit)
+        if not matches_df.empty:
+            print(matches_df.to_string(index=False))
+            return 0
+        comps_df = search_cached_competitions(args.query, cache_dir=args.cache_dir)
+        if not comps_df.empty:
+            print("No cached matches matched. Matching cached competitions:")
+            print(comps_df.head(args.limit).to_string(index=False))
+            return 0
+        print(
+            f"No cached matches or competitions found for {args.query!r} in {args.cache_dir}. "
+            "Run `fma fetch-competition --competition-id <id> --season-id <id>` or pass --refresh."
+        )
         return 0
 
     if args.command == "xt":

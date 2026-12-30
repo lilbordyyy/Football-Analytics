@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from unittest.mock import patch
 
 from football_match_analytics.cli import main
 
@@ -134,3 +136,88 @@ def test_cli_xt_train_save_and_load(tmp_path: Path, capsys) -> None:
     assert code_load == 0
     assert "Loaded xT grid (12x8)" in out_load
     assert "total_xt" in out_load
+
+
+def test_cli_fetch_competition_and_search(tmp_path: Path, capsys) -> None:
+    matches_payload = [
+        {
+            "match_id": 3869685,
+            "match_date": "2022-12-18",
+            "competition": {"competition_id": 43, "competition_name": "FIFA World Cup"},
+            "season": {"season_id": 106, "season_name": "2022"},
+            "home_team": {"home_team_name": "Argentina"},
+            "away_team": {"away_team_name": "France"},
+            "home_score": 3,
+            "away_score": 3,
+        }
+    ]
+
+    class _FakeResp:
+        def __init__(self, body: list[dict]) -> None:
+            self._body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self) -> bytes:
+            return json.dumps(self._body).encode("utf-8")
+
+    def fake_urlopen(req, timeout=20):
+        if req.full_url.endswith("matches/43/106.json"):
+            return _FakeResp(matches_payload)
+        if req.full_url.endswith("events/3869685.json"):
+            return _FakeResp([{"id": "e-final"}])
+        raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+    with patch("football_match_analytics.loader.urllib.request.urlopen", side_effect=fake_urlopen):
+        code = main(
+            [
+                "fetch-competition",
+                "--competition-id",
+                "43",
+                "--season-id",
+                "106",
+                "--cache-dir",
+                str(tmp_path),
+                "--max-workers",
+                "2",
+            ]
+        )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "total=1 fetched=1 skipped=0" in out
+
+    code_search = main(["search", "Argentina", "--cache-dir", str(tmp_path)])
+    out_search = capsys.readouterr().out
+    assert code_search == 0
+    assert "3869685" in out_search
+    assert "2022-12-18" in out_search
+    assert "FIFA World Cup" in out_search
+    assert "3 - 3" in out_search
+
+
+def test_cli_search_competitions_fallback_and_empty(tmp_path: Path, capsys) -> None:
+    assert main(["search", "Missing", "--cache-dir", str(tmp_path)]) == 0
+    assert "No cached matches or competitions found" in capsys.readouterr().out
+
+    (tmp_path / "competitions.json").write_text(
+        json.dumps(
+            [
+                {
+                    "competition_id": 43,
+                    "season_id": 106,
+                    "competition_name": "FIFA World Cup",
+                    "season_name": "2022",
+                    "country_name": "International",
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    assert main(["search", "World Cup", "--cache-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "Matching cached competitions" in out
+    assert "FIFA World Cup" in out

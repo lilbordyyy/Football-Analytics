@@ -16,7 +16,7 @@
 
 ## Highlights
 
-- **Cached StatsBomb Loader:** Downloads competitions, matches, and events JSON once using Python's stdlib `urllib` and saves atomically to `data/raw/` for offline work.
+- **Cached StatsBomb Loader & Parallel Batching:** Downloads competitions, matches, and events JSON once using Python's stdlib `urllib` + `ThreadPoolExecutor` (`fma fetch-competition`), saves atomically to `data/raw/`, and maintains a local SQLite metadata index (`fma search`).
 - **Shot, Pass & Carry Extraction:** Computes exact goal distance, visible goal angle, completion rates, progressive actions, and 12×8 Markov Expected Threat (`xT`) added via `fma xt`.
 - **xG Models & Calibration:** Extracts optional `shot.freeze_frame` spatial features, trains Logistic Regression or `HistGradientBoostingClassifier` pipelines (`--model logreg|hgb|both`), and exports dark-mode calibration curves vs StatsBomb xG.
 - **Dark-Mode Shot Maps:** Renders attacking-half shot maps sized by xG and colored by outcome (goals vs non-goals) directly to PNG without a GUI backend.
@@ -37,10 +37,12 @@ uv run fma pass-network tests/fixtures/sample_match_events.json --team "Home FC"
 uv run fma xt tests/fixtures/sample_match_events.json --top 5
 ```
 
-Fetch a real StatsBomb Open Data match into the local cache (`data/raw/`):
+Fetch a real StatsBomb Open Data match or full tournament into the local cache (`data/raw/`) and search cached matches offline:
 
 ```powershell
 uv run fma fetch --match-id 3869685
+uv run fma fetch-competition --competition-id 43 --season-id 106 --max-workers 4
+uv run fma search "Argentina"
 uv run fma analyze data/raw/events/3869685.json
 ```
 
