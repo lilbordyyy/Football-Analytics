@@ -4,9 +4,12 @@
 
 <p><strong>Explore StatsBomb Open Data matches, train a baseline xG model, and export dark-mode shot maps offline.</strong></p>
 
-[![CI](https://img.shields.io/github/actions/workflow/status/lilbordyyy/Football-Analytics/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0D1117)](https://github.com/lilbordyyy/Football-Analytics/actions/workflows/ci.yml)
-![Platform](https://img.shields.io/badge/Platform-Python%203.11%2B-161B22?style=flat-square&labelColor=0D1117)
-[![License](https://img.shields.io/badge/License-MIT-161B22?style=flat-square&labelColor=0D1117)](LICENSE)
+[![CI](https://img.shields.io/github/actions/workflow/status/lilbordyyy/Football-Analytics/ci.yml?branch=main&style=flat-square&label=CI&logo=githubactions&logoColor=E6EDF3&labelColor=0D1117)](https://github.com/lilbordyyy/Football-Analytics/actions/workflows/ci.yml)
+[![CodeQL](https://img.shields.io/github/actions/workflow/status/lilbordyyy/Football-Analytics/github-code-scanning/codeql?style=flat-square&label=CodeQL&logo=github&logoColor=E6EDF3&labelColor=0D1117)](https://github.com/lilbordyyy/Football-Analytics/actions/workflows/github-code-scanning/codeql)
+[![Release](https://img.shields.io/github/v/release/lilbordyyy/Football-Analytics?style=flat-square&label=Release&logo=github&logoColor=E6EDF3&labelColor=0D1117&color=1F6FEB)](https://github.com/lilbordyyy/Football-Analytics/releases)
+[![Platform](https://img.shields.io/badge/Platform-Python%203.11%2B-8957E5?style=flat-square&logo=python&logoColor=E6EDF3&labelColor=0D1117)](#quick-start)
+[![Offline](https://img.shields.io/badge/Offline-100%25-238636?style=flat-square&labelColor=0D1117)](#faq)
+[![License](https://img.shields.io/badge/License-MIT-30363D?style=flat-square&labelColor=0D1117)](LICENSE)
 
 <p><a href="#quick-start">Quick Start</a> · <a href="#faq">FAQ</a> · <a href="#guides">Guides</a> · <a href="#license">License</a></p>
 
