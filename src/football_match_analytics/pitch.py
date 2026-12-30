@@ -5,11 +5,15 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pandas as pd
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.patches import Arc, Rectangle
+from sklearn.calibration import calibration_curve
+from sklearn.metrics import brier_score_loss
 
 BG_OUTER = "#0D1117"
 BG_PITCH = "#161B22"
@@ -128,7 +132,11 @@ def render_shot_map(
         ha="center",
     )
     fig.subplots_adjust(left=0.04, right=0.96, top=0.89, bottom=0.09)
+    return _save_figure(fig, output_path)
 
+
+def _save_figure(fig: Figure, output_path: Path | str) -> Path:
+    """Save a matplotlib Figure atomically to PNG."""
     out_path = Path(output_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".tmp_", suffix=".png", dir=str(out_path.parent))
@@ -142,3 +150,90 @@ def render_shot_map(
             tmp_path.unlink(missing_ok=True)
         raise
     return out_path
+
+
+def render_calibration_curve(
+    y_true: Any,
+    model_probs: Any,
+    output_path: Path | str,
+    statsbomb_xg: Any = None,
+    title: str = "xG Calibration Curve",
+    n_bins: int = 8,
+    model_label: str = "Model xG",
+) -> Path:
+    """Render a dark-mode reliability curve PNG comparing predicted xG vs StatsBomb xG."""
+    fig = Figure(figsize=(7.2, 5.8), dpi=160, facecolor=BG_OUTER)
+    FigureCanvasAgg(fig)
+    ax = fig.add_subplot(111)
+    ax.set_facecolor(BG_PITCH)
+
+    for spine in ax.spines.values():
+        spine.set_color(LINE_COLOR)
+    ax.tick_params(colors=TEXT_MUTED, labelsize=9)
+    ax.grid(color=LINE_COLOR, linestyle=":", linewidth=0.8, alpha=0.7)
+    ax.plot(
+        [0.0, 1.0],
+        [0.0, 1.0],
+        linestyle="--",
+        color=TEXT_MUTED,
+        linewidth=1.2,
+        label="Perfect calibration",
+    )
+
+    y_arr = np.asarray(y_true, dtype=float)
+    plotted = False
+    series = [(model_probs, model_label, SHOT_COLOR, "o")]
+    if statsbomb_xg is not None:
+        series.append((statsbomb_xg, "StatsBomb xG", GOAL_COLOR, "s"))
+
+    for raw_probs, label, color, marker in series:
+        p_arr = np.asarray(raw_probs, dtype=float)
+        valid = np.isfinite(y_arr) & np.isfinite(p_arr)
+        y_valid = y_arr[valid].astype(int)
+        p_valid = np.clip(p_arr[valid], 0.0, 1.0)
+        if len(y_valid) < 2 or len(np.unique(y_valid)) < 2:
+            continue
+        frac_pos, mean_pred = calibration_curve(
+            y_valid, p_valid, n_bins=n_bins, strategy="uniform"
+        )
+        brier = brier_score_loss(y_valid, p_valid)
+        ax.plot(
+            mean_pred,
+            frac_pos,
+            marker=marker,
+            linewidth=2.0,
+            color=color,
+            label=f"{label} (Brier={brier:.3f})",
+        )
+        plotted = True
+
+    if not plotted:
+        ax.text(
+            0.5,
+            0.5,
+            "Insufficient data or class variety for calibration",
+            color=TEXT_MUTED,
+            fontsize=10,
+            ha="center",
+            va="center",
+            transform=ax.transAxes,
+        )
+
+    ax.set_xlim(-0.02, 1.02)
+    ax.set_ylim(-0.02, 1.02)
+    ax.set_xlabel("Mean Predicted xG", color=TEXT_PRIMARY, fontsize=10)
+    ax.set_ylabel("Observed Goal Fraction", color=TEXT_PRIMARY, fontsize=10)
+
+    legend = ax.legend(
+        loc="upper left",
+        frameon=True,
+        facecolor=BG_OUTER,
+        edgecolor=LINE_COLOR,
+        labelcolor=TEXT_PRIMARY,
+        fontsize=9,
+    )
+    legend.get_frame().set_linewidth(0.8)
+
+    fig.suptitle(title, color=TEXT_PRIMARY, fontsize=14, fontweight="bold", y=0.95)
+    fig.subplots_adjust(left=0.12, right=0.96, top=0.88, bottom=0.12)
+    return _save_figure(fig, output_path)

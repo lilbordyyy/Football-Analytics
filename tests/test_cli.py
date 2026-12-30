@@ -81,3 +81,24 @@ def test_cli_train_xg_excludes_shootout_shots(monkeypatch, capsys) -> None:
     capsys.readouterr()
     assert len(received[0]) == 1
     assert received[0]["period"].tolist() == [1]
+
+
+def test_cli_train_xg_both_and_calibration(tmp_path: Path, capsys) -> None:
+    cal_path = tmp_path / "calibration.png"
+    code = main(
+        [
+            "train-xg",
+            FIXTURE,
+            "--model",
+            "both",
+            "--calibration-out",
+            str(cal_path),
+        ]
+    )
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "xG logreg" in out
+    assert "xG hgb" in out
+    assert "brier=" in out
+    assert cal_path.is_file()
+    assert cal_path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"

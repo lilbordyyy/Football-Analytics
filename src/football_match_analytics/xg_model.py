@@ -1,7 +1,8 @@
-"""Baseline Logistic Regression xG model."""
+"""xG models (Logistic Regression baseline & HistGradientBoosting) with freeze-frame features."""
 
 from __future__ import annotations
 
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -10,37 +11,75 @@ from typing import Any
 import joblib
 import pandas as pd
 from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, StandardScaler
 
-FEATURE_NUM = ["distance", "angle", "under_pressure", "first_time"]
+FREEZE_FRAME_FEATURES = [
+    "defenders_in_triangle",
+    "gk_dist_to_goal",
+    "gk_angle_offset",
+    "closest_defender_dist",
+]
+FEATURE_NUM = ["distance", "angle", "under_pressure", "first_time", *FREEZE_FRAME_FEATURES]
 FEATURE_CAT = ["body_part", "shot_type"]
 FEATURES = FEATURE_NUM + FEATURE_CAT
+MODEL_TYPES = ("logreg", "hgb")
 
 
-def build_xg_pipeline(random_state: int = 42) -> Pipeline:
-    """Create a scikit-learn preprocessing + Logistic Regression pipeline."""
-    preprocessor = ColumnTransformer(
-        transformers=[
-            ("num", StandardScaler(), FEATURE_NUM),
-            ("cat", OneHotEncoder(handle_unknown="ignore"), FEATURE_CAT),
-        ]
-    )
-    return Pipeline(
-        steps=[
-            ("prep", preprocessor),
-            ("clf", LogisticRegression(max_iter=1000, random_state=random_state)),
-        ]
-    )
+def build_xg_pipeline(random_state: int = 42, model_type: str = "logreg") -> Pipeline:
+    """Create a scikit-learn preprocessing + classifier pipeline ('logreg' or 'hgb')."""
+    if model_type not in MODEL_TYPES:
+        raise ValueError(f"Unsupported model_type: {model_type!r}. Choose from {MODEL_TYPES}.")
+
+    if model_type == "logreg":
+        num_pipe = Pipeline(
+            steps=[
+                ("imputer", SimpleImputer(strategy="median", keep_empty_features=True)),
+                ("scaler", StandardScaler()),
+            ]
+        )
+        preprocessor = ColumnTransformer(
+            transformers=[
+                ("num", num_pipe, FEATURE_NUM),
+                ("cat", OneHotEncoder(handle_unknown="ignore"), FEATURE_CAT),
+            ]
+        )
+        clf = LogisticRegression(max_iter=1000, random_state=random_state)
+    else:
+        preprocessor = ColumnTransformer(
+            transformers=[
+                ("num", "passthrough", FEATURE_NUM),
+                (
+                    "cat",
+                    OrdinalEncoder(
+                        handle_unknown="use_encoded_value",
+                        unknown_value=-1,
+                        encoded_missing_value=-2,
+                    ),
+                    FEATURE_CAT,
+                ),
+            ]
+        )
+        clf = HistGradientBoostingClassifier(random_state=random_state, min_samples_leaf=5)
+
+    return Pipeline(steps=[("prep", preprocessor), ("clf", clf)])
 
 
 def _prepare_features(shots_df: pd.DataFrame) -> pd.DataFrame:
-    df = shots_df[FEATURES].copy()
+    df = shots_df.copy()
+    for col in FREEZE_FRAME_FEATURES:
+        if col not in df.columns:
+            df[col] = math.nan
+    df = df[FEATURES].copy()
     for col in ("under_pressure", "first_time"):
         df[col] = df[col].astype(int)
+    for col in FREEZE_FRAME_FEATURES:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
     return df
 
 
@@ -48,8 +87,11 @@ def train_xg_model(
     shots_df: pd.DataFrame,
     test_size: float = 0.25,
     random_state: int = 42,
+    model_type: str = "logreg",
 ) -> tuple[Pipeline, dict[str, Any]]:
-    """Train a baseline xG model and return (fitted_pipeline, metrics_dict)."""
+    """Train an xG model ('logreg' or 'hgb') and return (fitted_pipeline, metrics_dict)."""
+    if model_type not in MODEL_TYPES:
+        raise ValueError(f"Unsupported model_type: {model_type!r}. Choose from {MODEL_TYPES}.")
     if len(shots_df) < 10:
         raise ValueError("Need at least 10 shot rows to train and evaluate an xG model.")
     y = shots_df["is_goal"].astype(int)
@@ -62,12 +104,13 @@ def train_xg_model(
         x, y, test_size=test_size, random_state=random_state, stratify=stratify
     )
 
-    model = build_xg_pipeline(random_state=random_state)
+    model = build_xg_pipeline(random_state=random_state, model_type=model_type)
     model.fit(x_train, y_train)
     probs = model.predict_proba(x_test)[:, 1]
 
     roc_auc = float(roc_auc_score(y_test, probs)) if y_test.nunique() == 2 else None
     metrics: dict[str, Any] = {
+        "model_type": model_type,
         "brier_score": round(float(brier_score_loss(y_test, probs)), 4),
         "log_loss": round(float(log_loss(y_test, probs, labels=[0, 1])), 4),
         "roc_auc": round(roc_auc, 4) if roc_auc is not None else None,

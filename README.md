@@ -18,7 +18,7 @@
 
 - **Cached StatsBomb Loader:** Downloads competitions, matches, and events JSON once using Python's stdlib `urllib` and saves atomically to `data/raw/` for offline work.
 - **Shot & Pass Extraction:** Computes exact goal distance, visible goal angle, completion rates, and progressive-pass counts on StatsBomb's 120×80 pitch.
-- **Baseline xG Model:** Fits a `scikit-learn` Logistic Regression pipeline (Brier score, log loss, ROC-AUC) with atomic `joblib` save/load.
+- **xG Models & Calibration:** Extracts optional `shot.freeze_frame` spatial features, trains Logistic Regression or `HistGradientBoostingClassifier` pipelines (`--model logreg|hgb|both`), and exports dark-mode calibration curves vs StatsBomb xG.
 - **Dark-Mode Shot Maps:** Renders attacking-half shot maps sized by xG and colored by outcome (goals vs non-goals) directly to PNG without a GUI backend.
 - **CLI & Notebook Ready:** Ships the `fma` command-line tool, a starter EDA notebook, and 100% offline `pytest` fixtures.
 
@@ -29,7 +29,7 @@ Install dependencies with [uv](https://docs.astral.sh/uv/):
 ```powershell
 uv sync --extra dev
 uv run fma analyze tests/fixtures/sample_match_events.json
-uv run fma train-xg tests/fixtures/sample_match_events.json
+uv run fma train-xg tests/fixtures/sample_match_events.json --model both --calibration-out outputs/calibration.png
 uv run fma shot-map tests/fixtures/sample_match_events.json --team "Home FC" --out outputs/home_shots.png
 ```
 

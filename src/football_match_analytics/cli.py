@@ -7,8 +7,8 @@ from pathlib import Path
 
 from football_match_analytics.events import extract_shots, summarize_match
 from football_match_analytics.loader import fetch_match_events, load_events_from_file
-from football_match_analytics.pitch import render_shot_map
-from football_match_analytics.xg_model import save_model, train_xg_model
+from football_match_analytics.pitch import render_calibration_curve, render_shot_map
+from football_match_analytics.xg_model import predict_xg, save_model, train_xg_model
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,9 +27,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_map.add_argument("--team", default=None, help="Filter shots to a single team name.")
     p_map.add_argument("--title", default="Match Shot Map", help="Chart title.")
 
-    p_xg = sub.add_parser("train-xg", help="Train a baseline Logistic Regression xG model.")
+    p_xg = sub.add_parser("train-xg", help="Train an xG model ('logreg', 'hgb', or 'both').")
     p_xg.add_argument("events_json", help="Path to a StatsBomb events JSON file.")
+    p_xg.add_argument(
+        "--model",
+        choices=["logreg", "hgb", "both"],
+        default="logreg",
+        help="Model type to train (default: logreg).",
+    )
     p_xg.add_argument("--out-model", default=None, help="Optional joblib output path.")
+    p_xg.add_argument(
+        "--calibration-out",
+        default=None,
+        help="Optional PNG output path for the calibration reliability plot.",
+    )
 
     p_fetch = sub.add_parser("fetch", help="Download and cache a StatsBomb match events JSON.")
     p_fetch.add_argument("--match-id", type=int, required=True, help="StatsBomb match ID.")
@@ -66,15 +77,39 @@ def main(argv: list[str] | None = None) -> int:
         shots = extract_shots(events)
         if "is_shootout" in shots.columns:
             shots = shots.loc[~shots["is_shootout"]]
-        model, metrics = train_xg_model(shots)
-        print(
-            f"xG baseline | train={metrics['n_train']} test={metrics['n_test']} | "
-            f"brier={metrics['brier_score']} log_loss={metrics['log_loss']} "
-            f"roc_auc={metrics['roc_auc']}"
-        )
+        if args.model == "logreg":
+            model, metrics = train_xg_model(shots)
+            results = [("baseline", model, metrics)]
+        elif args.model == "hgb":
+            model, metrics = train_xg_model(shots, model_type="hgb")
+            results = [("hgb", model, metrics)]
+        else:
+            lr_model, lr_metrics = train_xg_model(shots, model_type="logreg")
+            hgb_model, hgb_metrics = train_xg_model(shots, model_type="hgb")
+            results = [("logreg", lr_model, lr_metrics), ("hgb", hgb_model, hgb_metrics)]
+
+        for label, _, metrics in results:
+            print(
+                f"xG {label:<8} | train={metrics['n_train']} test={metrics['n_test']} | "
+                f"brier={metrics['brier_score']} log_loss={metrics['log_loss']} "
+                f"roc_auc={metrics['roc_auc']}"
+            )
+
+        selected_label, selected_model, _ = results[-1]
         if args.out_model:
-            saved = save_model(model, Path(args.out_model))
+            saved = save_model(selected_model, Path(args.out_model))
             print(f"Saved model to {saved}")
+        if args.calibration_out:
+            preds = predict_xg(selected_model, shots)
+            sb_xg = shots["statsbomb_xg"] if "statsbomb_xg" in shots.columns else None
+            cal_path = render_calibration_curve(
+                shots["is_goal"],
+                preds,
+                args.calibration_out,
+                statsbomb_xg=sb_xg,
+                model_label=f"{selected_label} xG",
+            )
+            print(f"Saved calibration curve to {cal_path}")
         return 0
 
     if args.command == "fetch":

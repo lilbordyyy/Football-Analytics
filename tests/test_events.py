@@ -6,6 +6,7 @@ import math
 from pathlib import Path
 
 from football_match_analytics.events import (
+    compute_freeze_frame_features,
     compute_shot_geometry,
     extract_passes,
     extract_shots,
@@ -85,3 +86,42 @@ def test_summarize_match_separates_shootout_shots_by_default() -> None:
     assert summarize_match(events, include_shootout=True).iloc[0]["shots"] == 2
     assert summarize_match(events, include_shootout=True).iloc[0]["goals"] == 2
     assert summarize_match(events, include_shootout=True).iloc[0]["statsbomb_xg"] == 1.0
+
+
+def test_compute_freeze_frame_features_missing_returns_nan() -> None:
+    feats = compute_freeze_frame_features(108.0, 40.0, None)
+    assert all(math.isnan(v) for v in feats.values())
+    feats_empty = compute_freeze_frame_features(108.0, 40.0, [])
+    assert all(math.isnan(v) for v in feats_empty.values())
+
+
+def test_compute_freeze_frame_features_synthetic_geometry() -> None:
+    freeze_frame = [
+        {"location": [118.0, 43.0], "teammate": False, "position": {"name": "Goalkeeper"}},
+        {"location": [114.0, 40.0], "teammate": False, "position": {"name": "Center Back"}},
+        {"location": [109.0, 30.0], "teammate": False, "position": {"name": "Right Back"}},
+        {"location": [112.0, 40.0], "teammate": True, "position": {"name": "Center Forward"}},
+    ]
+    feats = compute_freeze_frame_features(108.0, 40.0, freeze_frame)
+
+    assert feats["defenders_in_triangle"] == 1.0
+    assert math.isclose(feats["gk_dist_to_goal"], math.hypot(2.0, -3.0), abs_tol=1e-6)
+    assert math.isclose(feats["gk_angle_offset"], math.atan2(3.0, 10.0), abs_tol=1e-6)
+    assert math.isclose(feats["closest_defender_dist"], 6.0, abs_tol=1e-6)
+
+
+def test_extract_shots_freeze_frame_mixed_and_missing() -> None:
+    with_ff = _shot_event(outcome="Saved")
+    with_ff["shot"]["freeze_frame"] = [
+        {"location": [119.0, 40.0], "teammate": False, "position": {"name": "Goalkeeper"}},
+        {"location": [113.0, 40.0], "teammate": False, "position": {"name": "Center Back"}},
+    ]
+    without_ff = _shot_event(outcome="Goal")
+    shots = extract_shots([with_ff, without_ff])
+
+    assert shots.loc[0, "defenders_in_triangle"] == 1.0
+    assert shots.loc[0, "gk_dist_to_goal"] == 1.0
+    assert shots.loc[0, "gk_angle_offset"] == 0.0
+    assert shots.loc[0, "closest_defender_dist"] == 5.0
+    assert math.isnan(shots.loc[1, "defenders_in_triangle"])
+    assert math.isnan(shots.loc[1, "gk_dist_to_goal"])

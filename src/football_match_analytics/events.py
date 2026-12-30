@@ -32,6 +32,10 @@ SHOT_COLUMNS = [
     "is_goal",
     "statsbomb_xg",
     "is_shootout",
+    "defenders_in_triangle",
+    "gk_dist_to_goal",
+    "gk_angle_offset",
+    "closest_defender_dist",
 ]
 
 PASS_COLUMNS = [
@@ -66,6 +70,103 @@ def compute_shot_geometry(x: float, y: float) -> tuple[float, float]:
     return distance, angle
 
 
+def _point_in_triangle(
+    px: float,
+    py: float,
+    ax: float,
+    ay: float,
+    bx: float,
+    by: float,
+    cx: float,
+    cy: float,
+) -> bool:
+    """Return True if point (px, py) lies inside or on triangle ABC."""
+    area2 = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+    if abs(area2) <= 1e-12:
+        return False
+
+    def _sign(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float) -> float:
+        return (x1 - x3) * (y2 - y3) - (x2 - x3) * (y1 - y3)
+
+    d1 = _sign(px, py, ax, ay, bx, by)
+    d2 = _sign(px, py, bx, by, cx, cy)
+    d3 = _sign(px, py, cx, cy, ax, ay)
+    has_neg = (d1 < -1e-9) or (d2 < -1e-9) or (d3 < -1e-9)
+    has_pos = (d1 > 1e-9) or (d2 > 1e-9) or (d3 > 1e-9)
+    return not (has_neg and has_pos)
+
+
+def compute_freeze_frame_features(
+    x: float,
+    y: float,
+    freeze_frame: list[dict[str, Any]] | None,
+) -> dict[str, float]:
+    """Extract spatial defender and goalkeeper features from a StatsBomb freeze frame."""
+    nan = math.nan
+    if not freeze_frame:
+        return {
+            "defenders_in_triangle": nan,
+            "gk_dist_to_goal": nan,
+            "gk_angle_offset": nan,
+            "closest_defender_dist": nan,
+        }
+
+    in_triangle = 0
+    gk_dist = nan
+    gk_offset = nan
+    min_def_dist = nan
+
+    shot_to_goal_x = GOAL_CENTER[0] - x
+    shot_to_goal_y = GOAL_CENTER[1] - y
+    shot_to_goal_norm = math.hypot(shot_to_goal_x, shot_to_goal_y)
+
+    for entry in freeze_frame:
+        if entry.get("teammate") is not False:
+            continue
+        loc = entry.get("location")
+        if not loc or len(loc) < 2:
+            continue
+        ox, oy = float(loc[0]), float(loc[1])
+        pos_name = (entry.get("position") or {}).get("name")
+
+        if pos_name == "Goalkeeper":
+            cand_dist = math.hypot(GOAL_CENTER[0] - ox, GOAL_CENTER[1] - oy)
+            if math.isnan(gk_dist) or cand_dist < gk_dist:
+                gk_dist = cand_dist
+                v2x, v2y = ox - x, oy - y
+                n2 = math.hypot(v2x, v2y)
+                if shot_to_goal_norm > 0.0 and n2 > 0.0:
+                    dot = shot_to_goal_x * v2x + shot_to_goal_y * v2y
+                    cos_a = max(-1.0, min(1.0, dot / (shot_to_goal_norm * n2)))
+                    gk_offset = math.acos(cos_a)
+                else:
+                    gk_offset = 0.0
+            continue
+
+        if _point_in_triangle(
+            ox,
+            oy,
+            x,
+            y,
+            GOAL_POST_LEFT[0],
+            GOAL_POST_LEFT[1],
+            GOAL_POST_RIGHT[0],
+            GOAL_POST_RIGHT[1],
+        ):
+            in_triangle += 1
+
+        def_dist = math.hypot(ox - x, oy - y)
+        if math.isnan(min_def_dist) or def_dist < min_def_dist:
+            min_def_dist = def_dist
+
+    return {
+        "defenders_in_triangle": float(in_triangle),
+        "gk_dist_to_goal": gk_dist,
+        "gk_angle_offset": gk_offset,
+        "closest_defender_dist": min_def_dist,
+    }
+
+
 def extract_shots(events: list[dict[str, Any]]) -> pd.DataFrame:
     """Extract shot events and geometric features into a DataFrame."""
     rows: list[dict[str, Any]] = []
@@ -81,6 +182,7 @@ def extract_shots(events: list[dict[str, Any]]) -> pd.DataFrame:
         period_value = ev.get("period")
         period = int(period_value) if period_value is not None else 1
         distance, angle = compute_shot_geometry(x, y)
+        ff_features = compute_freeze_frame_features(x, y, shot.get("freeze_frame"))
         rows.append(
             {
                 "event_id": ev.get("id", ""),
@@ -101,6 +203,7 @@ def extract_shots(events: list[dict[str, Any]]) -> pd.DataFrame:
                 "is_goal": int(outcome == "Goal"),
                 "statsbomb_xg": float(shot.get("statsbomb_xg", 0.0)),
                 "is_shootout": period == 5,
+                **ff_features,
             }
         )
     return pd.DataFrame(rows, columns=SHOT_COLUMNS)
