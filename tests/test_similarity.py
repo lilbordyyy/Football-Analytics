@@ -1,13 +1,16 @@
 """Tests for player similarity profiles."""
 
+import json
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from football_match_analytics.loader import load_events_from_file
 from football_match_analytics.similarity import (
     build_player_feature_vectors,
     find_similar_players,
+    load_events_source,
     rank_similar_players,
 )
 
@@ -103,11 +106,169 @@ def test_multi_match_directory_scales_per90_minutes(tmp_path: Path) -> None:
     (tmp_path / "m1.json").write_text(json.dumps(match1), encoding="utf-8")
     (tmp_path / "m2.json").write_text(json.dumps(match2), encoding="utf-8")
 
-    from football_match_analytics.similarity import load_events_source
-
     matches = load_events_source(tmp_path)
     vectors = build_player_feature_vectors(matches).set_index("player")
     assert vectors.loc["Striker One", "minutes"] == 180.0
     assert vectors.loc["Striker Two", "minutes"] == 90.0
     assert vectors.loc["Striker One", "shots_per90"] == 1.0
     assert vectors.loc["Striker Two", "shots_per90"] == 1.0
+
+
+def test_multi_match_minutes_include_lineup_and_sub_appearances() -> None:
+    match1 = [
+        {
+            "type": {"name": "Starting XI"},
+            "period": 1,
+            "minute": 0,
+            "team": {"name": "Alpha"},
+            "tactics": {"lineup": [{"player": {"name": "Striker"}}]},
+        },
+        {
+            "type": {"name": "Shot"},
+            "period": 1,
+            "minute": 20,
+            "team": {"name": "Alpha"},
+            "player": {"name": "Striker"},
+            "location": [108.0, 40.0],
+            "shot": {"outcome": {"name": "Goal"}, "statsbomb_xg": 0.5},
+        },
+        {
+            "type": {"name": "Shot"},
+            "period": 2,
+            "minute": 90,
+            "team": {"name": "Beta"},
+            "player": {"name": "Other"},
+            "location": [108.0, 40.0],
+            "shot": {"outcome": {"name": "Saved"}, "statsbomb_xg": 0.1},
+        },
+    ]
+    match2 = [
+        {
+            "type": {"name": "Starting XI"},
+            "period": 1,
+            "minute": 0,
+            "team": {"name": "Alpha"},
+            "tactics": {"lineup": [{"player": {"name": "Striker"}}]},
+        },
+        {
+            "type": {"name": "Substitution"},
+            "period": 2,
+            "minute": 70,
+            "team": {"name": "Alpha"},
+            "player": {"name": "Striker"},
+            "substitution": {"replacement": {"name": "SubOn"}},
+        },
+        {
+            "type": {"name": "Shot"},
+            "period": 2,
+            "minute": 90,
+            "team": {"name": "Beta"},
+            "player": {"name": "Other"},
+            "location": [108.0, 40.0],
+            "shot": {"outcome": {"name": "Saved"}, "statsbomb_xg": 0.1},
+        },
+    ]
+
+    vectors = build_player_feature_vectors([match1, match2]).set_index("player")
+    assert vectors.loc["Striker", "minutes"] == 160.0
+    assert vectors.loc["Striker", "team"] == "Alpha"
+    assert vectors.loc["Striker", "shots_per90"] == pytest.approx(90.0 / 160.0)
+    assert vectors.loc["SubOn", "minutes"] == 20.0
+    assert vectors.loc["SubOn", "team"] == "Alpha"
+
+
+def test_load_events_source_prefers_events_subdir_in_cache_root(tmp_path: Path) -> None:
+    events_dir = tmp_path / "events"
+    events_dir.mkdir()
+    matches_dir = tmp_path / "matches" / "43"
+    matches_dir.mkdir(parents=True)
+
+    event_payload = [
+        {
+            "id": "s1",
+            "type": {"name": "Shot"},
+            "period": 1,
+            "minute": 10,
+            "team": {"name": "Alpha"},
+            "player": {"name": "Striker"},
+            "location": [108.0, 40.0],
+            "shot": {"outcome": {"name": "Goal"}, "statsbomb_xg": 0.5},
+        }
+    ]
+    (events_dir / "3869685.json").write_text(json.dumps(event_payload), encoding="utf-8")
+    (tmp_path / "competitions.json").write_text(
+        json.dumps([{"competition_id": 43}]), encoding="utf-8"
+    )
+    (matches_dir / "106.json").write_text(json.dumps([{"match_id": 3869685}]), encoding="utf-8")
+    (tmp_path / "xt_grid.json").write_text(
+        json.dumps({"shape": [8, 12], "grid": [[0.0]]}), encoding="utf-8"
+    )
+
+    loaded = load_events_source(tmp_path)
+    assert len(loaded) == 1
+    assert loaded[0][0]["id"] == "s1"
+
+
+def test_rank_similar_players_handles_non_unique_index_and_df_min_minutes() -> None:
+    vectors = pd.DataFrame(
+        [
+            {
+                "player": "A",
+                "team": "X",
+                "minutes": 10.0,
+                "shots_per90": 1.0,
+                "xg_per90": 0.1,
+                "progressive_passes_per90": 1.0,
+                "pass_accuracy": 0.8,
+            },
+            {
+                "player": "B",
+                "team": "X",
+                "minutes": 90.0,
+                "shots_per90": 1.1,
+                "xg_per90": 0.11,
+                "progressive_passes_per90": 1.1,
+                "pass_accuracy": 0.79,
+            },
+            {
+                "player": "C",
+                "team": "Y",
+                "minutes": 90.0,
+                "shots_per90": 4.0,
+                "xg_per90": 0.8,
+                "progressive_passes_per90": 4.0,
+                "pass_accuracy": 0.4,
+            },
+        ],
+        index=[0, 0, 1],
+    )
+
+    ranked = rank_similar_players("A", vectors, top_k=2)
+    assert ranked["player"].tolist() == ["B", "C"]
+
+    filtered = find_similar_players("B", vectors, top_k=5, min_minutes=45.0)
+    assert filtered["player"].tolist() == ["C"]
+
+    with pytest.raises(ValueError, match="min_minutes"):
+        find_similar_players("B", vectors, min_minutes=-1.0)
+
+
+def test_build_player_feature_vectors_handles_nullable_shootout_column(monkeypatch) -> None:
+    nullable_shots = pd.DataFrame(
+        [
+            {"player": "P1", "team": "A", "statsbomb_xg": 0.4, "is_shootout": False},
+            {"player": "P1", "team": "A", "statsbomb_xg": 0.78, "is_shootout": True},
+            {"player": "P2", "team": "B", "statsbomb_xg": 0.2, "is_shootout": None},
+        ]
+    )
+    monkeypatch.setattr(
+        "football_match_analytics.similarity.extract_shots", lambda _: nullable_shots
+    )
+    monkeypatch.setattr(
+        "football_match_analytics.similarity.extract_passes",
+        lambda _: pd.DataFrame(columns=["player", "team", "completed", "progressive"]),
+    )
+
+    vectors = build_player_feature_vectors([[{"minute": 90}]]).set_index("player")
+    assert vectors.loc["P1", "xg_per90"] == pytest.approx(0.4)
+    assert vectors.loc["P2", "xg_per90"] == pytest.approx(0.2)
