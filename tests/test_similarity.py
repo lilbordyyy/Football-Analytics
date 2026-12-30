@@ -404,3 +404,65 @@ def test_rank_similar_players_excludes_case_variant_target() -> None:
     )
     ranked = rank_similar_players("Alice", vectors, top_k=5)
     assert ranked["player"].tolist() == ["Bob"]
+
+
+def test_similarity_sanitizes_inf_nonfinite_min_minutes_and_malformed_lineup() -> None:
+    import warnings
+
+    vectors = pd.DataFrame(
+        [
+            {
+                "player": "A",
+                "team": "X",
+                "shots_per90": 1.0,
+                "xg_per90": 0.1,
+                "progressive_passes_per90": 1.0,
+                "pass_accuracy": 0.8,
+            },
+            {
+                "player": "B",
+                "team": "X",
+                "shots_per90": float("inf"),
+                "xg_per90": 0.11,
+                "progressive_passes_per90": 1.1,
+                "pass_accuracy": 0.79,
+            },
+            {
+                "player": "C",
+                "team": "Y",
+                "shots_per90": 5.0,
+                "xg_per90": 0.9,
+                "progressive_passes_per90": 5.0,
+                "pass_accuracy": 0.2,
+            },
+        ]
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        ranked = rank_similar_players("A", vectors, top_k=2)
+    assert ranked.iloc[0]["player"] == "B"
+    assert ranked.iloc[0]["similarity"] > ranked.iloc[1]["similarity"]
+
+    with pytest.raises(ValueError, match="min_minutes"):
+        find_similar_players("A", vectors, min_minutes=float("nan"))
+
+    malformed_events = [
+        {
+            "type": {"name": "Starting XI"},
+            "period": 1,
+            "minute": 0,
+            "team": {"name": "Alpha"},
+            "tactics": {"lineup": [None, {"player": {"name": "Keeper"}}]},
+        },
+        {
+            "type": {"name": "Shot"},
+            "period": 1,
+            "minute": 10,
+            "team": {"name": "Alpha"},
+            "player": {"name": "Striker"},
+            "location": [108.0, 40.0],
+            "shot": {"outcome": {"name": "Goal"}, "statsbomb_xg": 0.5},
+        },
+    ]
+    built = build_player_feature_vectors(malformed_events)
+    assert set(built["player"]) == {"Keeper", "Striker"}

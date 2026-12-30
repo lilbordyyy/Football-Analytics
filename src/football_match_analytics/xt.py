@@ -47,6 +47,8 @@ def location_to_cell(
     n_y: int = XT_N_Y,
 ) -> tuple[int, int]:
     """Map a single pitch (x, y) coordinate to a (row_y, col_x) grid index."""
+    if not (math.isfinite(x) and math.isfinite(y)):
+        raise ValueError("Coordinates x and y must be finite.")
     iy, ix = _coords_to_cells(
         np.asarray([x], dtype=np.float64),
         np.asarray([y], dtype=np.float64),
@@ -250,21 +252,19 @@ def score_xt(df: pd.DataFrame, xt_grid: np.ndarray) -> pd.DataFrame:
         scored["xt_added"] = pd.Series(dtype="float64")
         return scored
 
-    s_iy, s_ix = _coords_to_cells(
-        scored["x"].to_numpy(dtype=np.float64),
-        scored["y"].to_numpy(dtype=np.float64),
-        n_x=n_x,
-        n_y=n_y,
-    )
-    e_iy, e_ix = _coords_to_cells(
-        scored["end_x"].to_numpy(dtype=np.float64),
-        scored["end_y"].to_numpy(dtype=np.float64),
-        n_x=n_x,
-        n_y=n_y,
-    )
-    xt_added = grid[e_iy, e_ix] - grid[s_iy, s_ix]
+    sx = pd.to_numeric(scored["x"], errors="coerce").to_numpy(dtype=np.float64)
+    sy = pd.to_numeric(scored["y"], errors="coerce").to_numpy(dtype=np.float64)
+    ex = pd.to_numeric(scored["end_x"], errors="coerce").to_numpy(dtype=np.float64)
+    ey = pd.to_numeric(scored["end_y"], errors="coerce").to_numpy(dtype=np.float64)
+    valid = np.isfinite(sx) & np.isfinite(sy) & np.isfinite(ex) & np.isfinite(ey)
+
+    xt_added = np.full(len(scored), np.nan, dtype=np.float64)
+    if valid.any():
+        s_iy, s_ix = _coords_to_cells(sx[valid], sy[valid], n_x=n_x, n_y=n_y)
+        e_iy, e_ix = _coords_to_cells(ex[valid], ey[valid], n_x=n_x, n_y=n_y)
+        xt_added[valid] = grid[e_iy, e_ix] - grid[s_iy, s_ix]
     if "completed" in scored.columns:
-        completed = scored["completed"].ne(False).to_numpy(dtype=bool)
+        completed = scored["completed"].ne(False).fillna(True).to_numpy(dtype=bool)
         xt_added = np.where(completed, xt_added, 0.0)
     scored["xt_added"] = xt_added
     return scored
@@ -279,7 +279,10 @@ def summarize_xt_contributors(actions_df: pd.DataFrame, top_n: int = 10) -> pd.D
 
     df = actions_df
     if "completed" in df.columns:
-        df = df.loc[df["completed"].ne(False)]
+        df = df.loc[df["completed"].ne(False).fillna(True)]
+    if "xt_added" in df.columns:
+        xt_vals = pd.to_numeric(df["xt_added"], errors="coerce").to_numpy(dtype=np.float64)
+        df = df.loc[np.isfinite(xt_vals)]
     if df.empty:
         return pd.DataFrame(columns=XT_CONTRIBUTOR_COLUMNS)
 

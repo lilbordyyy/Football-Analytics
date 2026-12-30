@@ -294,3 +294,61 @@ def test_render_pass_network_validates_min_passes_and_caps_sizes(
     assert max(node_sizes) <= 650.0
     arrows = [p for p in ax.patches if p.__class__.__name__ == "FancyArrowPatch"]
     assert max(a.get_linewidth() for a in arrows) <= 6.0
+
+
+def test_render_shot_map_excludes_period5_and_preserves_nullable_na(
+    monkeypatch, tmp_path: Path
+) -> None:
+    captured = {}
+
+    def capture_figure(fig, output_path):
+        captured["figure"] = fig
+        return Path(output_path)
+
+    monkeypatch.setattr(pitch, "_save_figure_atomic", capture_figure)
+
+    # Legacy frame with period=5 and no is_shootout column excludes shootout by default
+    legacy = pd.DataFrame(
+        [
+            {"x": 108.0, "y": 40.0, "statsbomb_xg": 0.4, "is_goal": 1, "period": 1},
+            {"x": 108.0, "y": 40.0, "statsbomb_xg": 0.78, "is_goal": 1, "period": 5},
+        ]
+    )
+    render_shot_map(legacy, tmp_path / "ignored.png")
+    footer = " ".join(t.get_text() for t in captured["figure"].texts)
+    assert "Shots: 1" in footer
+
+    # Nullable boolean is_shootout keeps pd.NA (unknown) rows and drops only True
+    nullable = pd.DataFrame(
+        {
+            "x": [108.0, 104.0, 108.0],
+            "y": [40.0, 35.0, 40.0],
+            "statsbomb_xg": [0.3, 0.2, 0.78],
+            "is_goal": [1, 0, 1],
+            "is_shootout": pd.array([False, pd.NA, True], dtype="boolean"),
+        }
+    )
+    render_shot_map(nullable, tmp_path / "ignored2.png")
+    footer2 = " ".join(t.get_text() for t in captured["figure"].texts)
+    assert "Shots: 2" in footer2
+
+
+def test_render_xg_timeline_handles_null_team_without_warning(
+    monkeypatch, tmp_path: Path
+) -> None:
+    import warnings
+
+    captured = {}
+
+    def capture_figure(fig, output_path):
+        captured["figure"] = fig
+        return Path(output_path)
+
+    monkeypatch.setattr(pitch, "_save_figure_atomic", capture_figure)
+    shots = pd.DataFrame(
+        [{"period": 1, "minute": 10, "team": None, "statsbomb_xg": 0.2, "is_goal": 0}]
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        render_xg_timeline(shots, tmp_path / "ignored.png")
+    assert len(captured["figure"].axes[0].lines) == 1

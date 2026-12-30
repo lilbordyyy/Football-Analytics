@@ -276,3 +276,18 @@ def test_extract_events_handle_explicit_null_nested_fields() -> None:
 
     assert extract_passes(events).empty
     assert extract_carries(events).empty
+
+
+def test_compute_freeze_frame_features_ignores_malformed_and_nonfinite_entries() -> None:
+    freeze_frame = [
+        None,
+        {"location": [None, 40.0], "teammate": False, "position": {"name": "Center Back"}},
+        {"location": [float("nan"), 40.0], "teammate": False, "position": {"name": "Center Back"}},
+        {"location": [float("inf"), 40.0], "teammate": False, "position": {"name": "Goalkeeper"}},
+        {"location": [119.0, 40.0], "teammate": False, "position": {"name": "Goalkeeper"}},
+        {"location": [114.0, 40.0], "teammate": False, "position": {"name": "Center Back"}},
+    ]
+    feats = compute_freeze_frame_features(108.0, 40.0, freeze_frame)
+    assert feats["defenders_in_triangle"] == 1.0
+    assert math.isclose(feats["gk_dist_to_goal"], 1.0, abs_tol=1e-6)
+    assert math.isclose(feats["closest_defender_dist"], 6.0, abs_tol=1e-6)

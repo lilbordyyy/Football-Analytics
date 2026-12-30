@@ -83,20 +83,33 @@ def _prepare_features(shots_df: pd.DataFrame) -> pd.DataFrame:
     for col in ("under_pressure", "first_time"):
         df[col] = df[col].isin([True, 1]).astype(int)
     for col in ("distance", "angle", *FREEZE_FRAME_FEATURES):
-        df[col] = pd.to_numeric(df[col], errors="coerce")
+        vals = pd.to_numeric(df[col], errors="coerce")
+        df[col] = vals.where(np.isfinite(vals), np.nan)
     for col in FEATURE_CAT:
         df[col] = df[col].fillna("Unknown").astype(str)
     return df
+
+
+def _filter_regular_shots(shots_df: pd.DataFrame) -> pd.DataFrame:
+    filtered = shots_df
+    if "period" in filtered.columns:
+        filtered = filtered.loc[~filtered["period"].eq(5).fillna(False)]
+    if "is_shootout" in filtered.columns:
+        filtered = filtered.loc[~filtered["is_shootout"].eq(True).fillna(False)]
+    return filtered
 
 
 def split_xg_dataset(
     shots_df: pd.DataFrame,
     test_size: float = 0.25,
     random_state: int = 42,
+    include_shootout: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Split shot rows into (train_df, test_df), guaranteeing both classes in train."""
     if not (0.0 < test_size < 1.0):
         raise ValueError("test_size must be strictly between 0 and 1.")
+    if not include_shootout:
+        shots_df = _filter_regular_shots(shots_df)
     if len(shots_df) < 10:
         raise ValueError("Need at least 10 shot rows to train and evaluate an xG model.")
     y = shots_df["is_goal"].astype(int)
@@ -136,13 +149,17 @@ def train_xg_model(
     test_size: float = 0.25,
     random_state: int = 42,
     model_type: str = "logreg",
+    include_shootout: bool = False,
 ) -> tuple[Pipeline, dict[str, Any]]:
     """Train an xG model ('logreg' or 'hgb') and return (fitted_pipeline, metrics_dict)."""
     if model_type not in MODEL_TYPES:
         raise ValueError(f"Unsupported model_type: {model_type!r}. Choose from {MODEL_TYPES}.")
 
     train_df, test_df = split_xg_dataset(
-        shots_df, test_size=test_size, random_state=random_state
+        shots_df,
+        test_size=test_size,
+        random_state=random_state,
+        include_shootout=include_shootout,
     )
     x_train = _prepare_features(train_df)
     y_train = train_df["is_goal"].astype(int)

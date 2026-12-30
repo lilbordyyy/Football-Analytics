@@ -104,8 +104,13 @@ def render_shot_map(
 ) -> Path:
     """Render an attacking-half dark-mode shot map PNG atomically."""
     display_shots = shots_df
-    if not include_shootout and "is_shootout" in shots_df.columns:
-        display_shots = shots_df.loc[~shots_df["is_shootout"].eq(True)]
+    if not include_shootout:
+        if "period" in display_shots.columns:
+            display_shots = display_shots.loc[~display_shots["period"].eq(5).fillna(False)]
+        if "is_shootout" in display_shots.columns:
+            display_shots = display_shots.loc[
+                ~display_shots["is_shootout"].eq(True).fillna(False)
+            ]
 
     fig = Figure(figsize=(8.6, 5.8), dpi=160, facecolor=BG_OUTER)
     FigureCanvasAgg(fig)
@@ -305,7 +310,9 @@ def render_xg_timeline(
             shots["_minute"] += seconds / 60
         xg_values = shots[xg_col] if xg_col in shots.columns else pd.Series(0, index=shots.index)
         shots["_xg"] = pd.to_numeric(xg_values, errors="coerce").fillna(0)
-        shots["_team"] = shots["team"] if "team" in shots.columns else "Team"
+        shots["_team"] = (
+            shots["team"].fillna("Unknown") if "team" in shots.columns else "Team"
+        )
         shots["_goal"] = (
             shots["is_goal"].fillna(False).astype(bool) if "is_goal" in shots else False
         )
@@ -350,11 +357,12 @@ def render_xg_timeline(
                     linewidths=0.6,
                     zorder=3,
                 )
-        ax.legend(
-            facecolor=BG_OUTER,
-            edgecolor=LINE_COLOR,
-            labelcolor=TEXT_PRIMARY,
-        )
+        if ax.lines:
+            ax.legend(
+                facecolor=BG_OUTER,
+                edgecolor=LINE_COLOR,
+                labelcolor=TEXT_PRIMARY,
+            )
         ax.set_xlim(left=0)
         ax.set_ylim(bottom=0)
     else:
@@ -397,7 +405,8 @@ def render_pass_network(
     needed = {"team", "completed", "player", "x", "y"}
     if needed.issubset(passes_df.columns):
         completed = passes_df.loc[
-            passes_df["team"].eq(team) & passes_df["completed"].eq(True)
+            passes_df["team"].eq(team).fillna(False)
+            & passes_df["completed"].eq(True).fillna(False)
         ].copy()
     else:
         completed = passes_df.iloc[0:0].copy()

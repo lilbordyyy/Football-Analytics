@@ -125,3 +125,39 @@ def test_xg_models_handle_none_categorical_values() -> None:
         preds = predict_xg(model, shots)
         assert len(preds) == len(shots)
         assert ((preds >= 0.0) & (preds <= 1.0)).all()
+
+
+def test_train_xg_excludes_shootouts_by_default_and_handles_inf() -> None:
+    base_events = load_events_from_file(FIXTURE)
+    shootout_events = [
+        {
+            "id": f"so-{i}",
+            "period": 5,
+            "minute": 120,
+            "type": {"name": "Shot"},
+            "team": {"name": "Home FC"},
+            "player": {"name": "Player"},
+            "location": [108.0, 40.0],
+            "shot": {
+                "outcome": {"name": "Goal"},
+                "statsbomb_xg": 0.78,
+                "type": {"name": "Penalty"},
+            },
+        }
+        for i in range(6)
+    ]
+    shots = extract_shots([*base_events, *shootout_events])
+
+    _, default_metrics = train_xg_model(shots, random_state=42)
+    assert default_metrics["n_train"] + default_metrics["n_test"] == 36
+
+    _, included_metrics = train_xg_model(shots, random_state=42, include_shootout=True)
+    assert included_metrics["n_train"] + included_metrics["n_test"] == 42
+
+    shots_with_inf = shots.loc[~shots["is_shootout"]].copy()
+    shots_with_inf.loc[shots_with_inf.index[0], "defenders_in_triangle"] = float("inf")
+    shots_with_inf.loc[shots_with_inf.index[1], "distance"] = float("-inf")
+    for model_type in ("logreg", "hgb"):
+        model, _ = train_xg_model(shots_with_inf, random_state=42, model_type=model_type)
+        preds = predict_xg(model, shots_with_inf)
+        assert ((preds >= 0.0) & (preds <= 1.0)).all()

@@ -259,3 +259,36 @@ def test_score_xt_and_summarize_emit_no_future_warning() -> None:
         scored = score_xt(actions, grid)
         summary = summarize_xt_contributors(scored, top_n=5)
     assert not summary.empty
+
+
+def test_xt_rejects_nonfinite_coords_and_handles_nullable_boolean() -> None:
+    import warnings
+
+    with pytest.raises(ValueError, match="finite"):
+        location_to_cell(float("nan"), 40.0)
+    with pytest.raises(ValueError, match="finite"):
+        location_to_cell(60.0, float("inf"))
+
+    grid, _ = train_xt_grid(_synthetic_xt_events())
+    actions = pd.DataFrame(
+        {
+            "team": ["Home FC", "Home FC", "Home FC"],
+            "player": ["Playmaker", "Winger", "BadCoord"],
+            "x": [75.0, 105.0, 105.0],
+            "y": [40.0, 40.0, 40.0],
+            "end_x": [105.0, 114.0, float("nan")],
+            "end_y": [40.0, 40.0, 40.0],
+            "completed": pd.array([True, pd.NA, True], dtype="boolean"),
+        }
+    )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        warnings.simplefilter("error", FutureWarning)
+        scored = score_xt(actions, grid)
+        summary = summarize_xt_contributors(scored, top_n=5)
+
+    assert scored.loc[0, "xt_added"] > 0.0
+    assert scored.loc[1, "xt_added"] > 0.0
+    assert math.isnan(scored.loc[2, "xt_added"])
+    assert set(summary["player"]) == {"Playmaker", "Winger"}

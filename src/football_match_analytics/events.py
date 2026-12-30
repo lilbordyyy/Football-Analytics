@@ -135,12 +135,12 @@ def compute_freeze_frame_features(
     shot_to_goal_norm = math.hypot(shot_to_goal_x, shot_to_goal_y)
 
     for entry in freeze_frame:
-        if entry.get("teammate") is not False:
+        if not isinstance(entry, dict) or entry.get("teammate") is not False:
             continue
-        loc = entry.get("location")
-        if not loc or len(loc) < 2:
+        xy = _parse_xy(entry.get("location"))
+        if xy is None:
             continue
-        ox, oy = float(loc[0]), float(loc[1])
+        ox, oy = xy
         pos_name = (entry.get("position") or {}).get("name")
 
         if pos_name == "Goalkeeper":

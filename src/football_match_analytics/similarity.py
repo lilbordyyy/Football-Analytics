@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -76,6 +77,8 @@ def _estimate_match_minutes(
         ev_type = (ev.get("type") or {}).get("name")
         if ev_type == "Starting XI":
             for item in (ev.get("tactics") or {}).get("lineup") or []:
+                if not isinstance(item, dict):
+                    continue
                 name = (item.get("player") or {}).get("name")
                 if name:
                     starters.add(str(name))
@@ -112,6 +115,8 @@ def _extract_lineup_teams(events: list[dict[str, Any]]) -> dict[str, str]:
         ev_type = (ev.get("type") or {}).get("name")
         if ev_type == "Starting XI":
             for item in (ev.get("tactics") or {}).get("lineup") or []:
+                if not isinstance(item, dict):
+                    continue
                 name = (item.get("player") or {}).get("name")
                 if name:
                     teams[str(name)] = str(team_name)
@@ -211,6 +216,8 @@ def _accumulate_match_fast(
         elif ev_type == "Starting XI" and is_non_shootout:
             team_name = (ev.get("team") or {}).get("name")
             for item in (ev.get("tactics") or {}).get("lineup") or []:
+                if not isinstance(item, dict):
+                    continue
                 pname = (item.get("player") or {}).get("name")
                 if pname:
                     pstr = str(pname)
@@ -288,8 +295,8 @@ def build_player_feature_vectors(
     min_minutes: float = 0.0,
 ) -> pd.DataFrame:
     """Build per-90 player feature vectors from one match or a list of matches."""
-    if min_minutes < 0.0:
-        raise ValueError("min_minutes must be non-negative")
+    if not math.isfinite(min_minutes) or min_minutes < 0.0:
+        raise ValueError("min_minutes must be finite and non-negative")
     if not events_or_matches:
         return pd.DataFrame(columns=["player", "team", "minutes", *FEATURE_COLUMNS])
 
@@ -311,8 +318,10 @@ def build_player_feature_vectors(
 
         shots = extract_shots(match_events)
         passes = extract_passes(match_events)
+        if "period" in shots.columns:
+            shots = shots.loc[~shots["period"].eq(5).fillna(False)]
         if "is_shootout" in shots.columns:
-            shots = shots.loc[~shots["is_shootout"].eq(True)]
+            shots = shots.loc[~shots["is_shootout"].eq(True).fillna(False)]
 
         active_players = set(shots["player"].astype(str)) | set(passes["player"].astype(str))
         minutes_map = _estimate_match_minutes(match_events, active_players)
@@ -408,8 +417,9 @@ def rank_similar_players(
 
     target_pos = int(np.flatnonzero(match_mask)[0])
     target_name_cf = str(vectors.iloc[target_pos]["player"]).casefold()
-    features = vectors[available].apply(pd.to_numeric, errors="coerce").fillna(0.0)
+    features = vectors[available].apply(pd.to_numeric, errors="coerce")
     matrix = features.to_numpy(dtype=np.float64)
+    matrix = np.where(np.isfinite(matrix), matrix, 0.0)
     if len(matrix) > 1:
         mean = np.mean(matrix, axis=0)
         std = np.sqrt(np.var(matrix, axis=0))
@@ -463,8 +473,8 @@ def find_similar_players(
     min_minutes: float = 0.0,
 ) -> pd.DataFrame:
     """Find nearest players from events or an existing feature DataFrame."""
-    if min_minutes < 0.0:
-        raise ValueError("min_minutes must be non-negative")
+    if not math.isfinite(min_minutes) or min_minutes < 0.0:
+        raise ValueError("min_minutes must be finite and non-negative")
     if isinstance(events, pd.DataFrame):
         vectors = events
         if min_minutes > 0.0 and "minutes" in vectors.columns:
