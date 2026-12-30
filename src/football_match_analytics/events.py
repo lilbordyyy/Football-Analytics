@@ -17,6 +17,7 @@ SHOT_COLUMNS = [
     "event_id",
     "minute",
     "second",
+    "period",
     "team",
     "player",
     "x",
@@ -30,6 +31,7 @@ SHOT_COLUMNS = [
     "outcome",
     "is_goal",
     "statsbomb_xg",
+    "is_shootout",
 ]
 
 PASS_COLUMNS = [
@@ -77,12 +79,15 @@ def extract_shots(events: list[dict[str, Any]]) -> pd.DataFrame:
         x, y = float(loc[0]), float(loc[1])
         shot = ev.get("shot") or {}
         outcome = shot.get("outcome", {}).get("name", "Unknown")
+        period_value = ev.get("period")
+        period = int(period_value) if period_value is not None else 1
         distance, angle = compute_shot_geometry(x, y)
         rows.append(
             {
                 "event_id": ev.get("id", ""),
                 "minute": int(ev.get("minute", 0)),
                 "second": int(ev.get("second", 0)),
+                "period": period,
                 "team": ev.get("team", {}).get("name", "Unknown"),
                 "player": ev.get("player", {}).get("name", "Unknown"),
                 "x": x,
@@ -96,6 +101,7 @@ def extract_shots(events: list[dict[str, Any]]) -> pd.DataFrame:
                 "outcome": outcome,
                 "is_goal": int(outcome == "Goal"),
                 "statsbomb_xg": float(shot.get("statsbomb_xg", 0.0)),
+                "is_shootout": period == 5,
             }
         )
     return pd.DataFrame(rows, columns=SHOT_COLUMNS)
@@ -139,14 +145,20 @@ def extract_passes(events: list[dict[str, Any]]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=PASS_COLUMNS)
 
 
-def summarize_match(events: list[dict[str, Any]]) -> pd.DataFrame:
+def summarize_match(
+    events: list[dict[str, Any]], include_shootout: bool = False
+) -> pd.DataFrame:
     """Build a per-team match summary from StatsBomb events."""
     shots = extract_shots(events)
     passes = extract_passes(events)
     teams = sorted(set(shots["team"].tolist()) | set(passes["team"].tolist()))
+    shootout_events_exist = bool(shots["is_shootout"].any())
+    match_shots = shots if include_shootout else shots[~shots["is_shootout"]]
     rows: list[dict[str, Any]] = []
     for team in teams:
-        t_shots = shots[shots["team"] == team]
+        t_shots = match_shots[match_shots["team"] == team]
+        t_shootout_shots = shots[shots["team"] == team]
+        t_shootout_shots = t_shootout_shots[t_shootout_shots["is_shootout"]]
         t_passes = passes[passes["team"] == team]
         n_passes = int(len(t_passes))
         completed_passes = int(t_passes["completed"].sum()) if n_passes else 0
@@ -164,15 +176,19 @@ def summarize_match(events: list[dict[str, Any]]) -> pd.DataFrame:
                 "progressive_passes": int(t_passes["progressive"].sum()) if n_passes else 0,
             }
         )
-    return pd.DataFrame(
-        rows,
-        columns=[
-            "team",
-            "shots",
-            "goals",
-            "statsbomb_xg",
-            "passes",
-            "pass_accuracy",
-            "progressive_passes",
-        ],
-    )
+        if shootout_events_exist:
+            rows[-1]["shootout_goals"] = (
+                int(t_shootout_shots["is_goal"].sum()) if not t_shootout_shots.empty else 0
+            )
+    columns = [
+        "team",
+        "shots",
+        "goals",
+        "statsbomb_xg",
+        "passes",
+        "pass_accuracy",
+        "progressive_passes",
+    ]
+    if shootout_events_exist:
+        columns.append("shootout_goals")
+    return pd.DataFrame(rows, columns=columns)

@@ -124,3 +124,30 @@ def test_render_pass_network_draws_recipient_edges(monkeypatch, tmp_path: Path) 
         if patch.__class__.__name__ == "FancyArrowPatch"
     ]
     assert len(arrows) == 1
+
+
+def test_render_shot_map_excludes_shootouts_unless_requested(tmp_path: Path) -> None:
+    shots = extract_shots(load_events_from_file(FIXTURE)).head(2).copy()
+    shots["is_shootout"] = [False, True]
+    default_path = tmp_path / "default.png"
+    filtered_path = tmp_path / "filtered.png"
+    included_path = tmp_path / "included.png"
+
+    render_shot_map(shots, default_path)
+    render_shot_map(shots.iloc[[0]], filtered_path)
+    render_shot_map(shots, included_path, include_shootout=True)
+
+    assert default_path.read_bytes() == filtered_path.read_bytes()
+    assert included_path.read_bytes() != default_path.read_bytes()
+
+
+def test_render_shot_map_supports_legacy_frames_without_shootout_column(
+    tmp_path: Path,
+) -> None:
+    shots = extract_shots(load_events_from_file(FIXTURE)).drop(
+        columns="is_shootout", errors="ignore"
+    )
+
+    out = tmp_path / "legacy.png"
+    render_shot_map(shots, out)
+    assert out.is_file()
