@@ -64,6 +64,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "train-xg":
         events = load_events_from_file(args.events_json)
         shots = extract_shots(events)
+        if "is_shootout" in shots.columns:
+            shots = shots.loc[~shots["is_shootout"]]
         model, metrics = train_xg_model(shots)
         print(
             f"xG baseline | train={metrics['n_train']} test={metrics['n_test']} | "

@@ -51,27 +51,36 @@ def render_shot_map(
     output_path: Path | str,
     title: str = "Match Shot Map",
     xg_col: str = "statsbomb_xg",
+    include_shootout: bool = False,
 ) -> Path:
     """Render an attacking-half dark-mode shot map PNG atomically."""
+    display_shots = shots_df
+    if not include_shootout and "is_shootout" in shots_df.columns:
+        display_shots = shots_df.loc[~shots_df["is_shootout"].fillna(False)]
+
     fig = Figure(figsize=(8.6, 5.8), dpi=160, facecolor=BG_OUTER)
     FigureCanvasAgg(fig)
     ax = fig.add_subplot(111)
     _draw_attacking_half(ax)
 
-    n_shots = int(len(shots_df))
-    n_goals = int(shots_df["is_goal"].sum()) if n_shots else 0
-    total_xg = float(shots_df[xg_col].sum()) if (n_shots and xg_col in shots_df.columns) else 0.0
+    n_shots = int(len(display_shots))
+    n_goals = int(display_shots["is_goal"].sum()) if n_shots else 0
+    total_xg = (
+        float(display_shots[xg_col].sum())
+        if (n_shots and xg_col in display_shots.columns)
+        else 0.0
+    )
 
     if n_shots:
         xg_vals = (
-            shots_df[xg_col].fillna(0.05).clip(lower=0.02, upper=1.0)
-            if xg_col in shots_df.columns
-            else pd.Series([0.08] * n_shots, index=shots_df.index)
+            display_shots[xg_col].fillna(0.05).clip(lower=0.02, upper=1.0)
+            if xg_col in display_shots.columns
+            else pd.Series([0.08] * n_shots, index=display_shots.index)
         )
         sizes = 40.0 + xg_vals * 420.0
-        is_goal = shots_df["is_goal"].astype(bool)
+        is_goal = display_shots["is_goal"].astype(bool)
 
-        misses = shots_df[~is_goal]
+        misses = display_shots[~is_goal]
         if not misses.empty:
             ax.scatter(
                 misses["x"],
@@ -85,7 +94,7 @@ def render_shot_map(
                 zorder=3,
             )
 
-        goals = shots_df[is_goal]
+        goals = display_shots[is_goal]
         if not goals.empty:
             ax.scatter(
                 goals["x"],

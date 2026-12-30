@@ -48,6 +48,40 @@ def test_summarize_match() -> None:
     events = load_events_from_file(FIXTURE)
     summary = summarize_match(events)
     assert list(summary["team"]) == ["Away FC", "Home FC"]
+    assert len(summary.columns) == 7
     assert summary["shots"].sum() == 36
     assert summary["passes"].sum() == 30
     assert ((summary["pass_accuracy"] >= 0.0) & (summary["pass_accuracy"] <= 1.0)).all()
+
+
+def _shot_event(period: int | None = None, outcome: str = "Saved") -> dict:
+    event = {
+        "type": {"name": "Shot"},
+        "location": [108, 40],
+        "team": {"name": "Home FC"},
+        "shot": {"outcome": {"name": outcome}, "statsbomb_xg": 0.5},
+    }
+    if period is not None:
+        event["period"] = period
+    return event
+
+
+def test_extract_shots_period_defaults_to_one_when_missing_or_none() -> None:
+    shots = extract_shots([_shot_event(), {**_shot_event(), "period": None}])
+
+    assert shots["period"].tolist() == [1, 1]
+    assert shots["is_shootout"].tolist() == [False, False]
+
+
+def test_summarize_match_separates_shootout_shots_by_default() -> None:
+    events = [_shot_event(outcome="Goal"), _shot_event(period=5, outcome="Goal")]
+
+    summary = summarize_match(events)
+    home = summary.iloc[0]
+    assert home["shots"] == 1
+    assert home["goals"] == 1
+    assert home["statsbomb_xg"] == 0.5
+    assert home["shootout_goals"] == 1
+    assert summarize_match(events, include_shootout=True).iloc[0]["shots"] == 2
+    assert summarize_match(events, include_shootout=True).iloc[0]["goals"] == 2
+    assert summarize_match(events, include_shootout=True).iloc[0]["statsbomb_xg"] == 1.0

@@ -34,3 +34,50 @@ def test_cli_train_xg(tmp_path: Path, capsys) -> None:
     assert "xG baseline" in out
     assert "brier=" in out
     assert model_path.is_file()
+
+
+def _shot_event(period: int, outcome: str) -> dict:
+    return {
+        "type": {"name": "Shot"},
+        "period": period,
+        "location": [108, 40],
+        "team": {"name": "Home FC"},
+        "player": {"name": "Player"},
+        "shot": {"outcome": {"name": outcome}, "statsbomb_xg": 0.5},
+    }
+
+
+def test_cli_analyze_includes_shootout_goals(monkeypatch, capsys) -> None:
+    events = [_shot_event(1, "Goal"), _shot_event(5, "Goal")]
+    monkeypatch.setattr("football_match_analytics.cli.load_events_from_file", lambda _: events)
+
+    code = main(["analyze", FIXTURE])
+    out = capsys.readouterr().out
+
+    assert code == 0
+    assert "shootout_goals" in out
+    assert "Home FC" in out
+    assert out.splitlines()[-1].split()[-1] == "1"
+
+
+def test_cli_train_xg_excludes_shootout_shots(monkeypatch, capsys) -> None:
+    events = [_shot_event(1, "Goal"), _shot_event(5, "Saved")]
+    received = []
+
+    def fake_train(shots):
+        received.append(shots)
+        return object(), {
+            "n_train": len(shots),
+            "n_test": 0,
+            "brier_score": 0.0,
+            "log_loss": 0.0,
+            "roc_auc": None,
+        }
+
+    monkeypatch.setattr("football_match_analytics.cli.load_events_from_file", lambda _: events)
+    monkeypatch.setattr("football_match_analytics.cli.train_xg_model", fake_train)
+
+    assert main(["train-xg", FIXTURE]) == 0
+    capsys.readouterr()
+    assert len(received[0]) == 1
+    assert received[0]["period"].tolist() == [1]
