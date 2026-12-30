@@ -20,6 +20,7 @@
 - **Shot & Pass Extraction:** Computes exact goal distance, visible goal angle, completion rates, and progressive-pass counts on StatsBomb's 120×80 pitch.
 - **Baseline xG Model:** Fits a `scikit-learn` Logistic Regression pipeline (Brier score, log loss, ROC-AUC) with atomic `joblib` save/load.
 - **Dark-Mode Shot Maps:** Renders attacking-half shot maps sized by xG and colored by outcome (goals vs non-goals) directly to PNG without a GUI backend.
+- **Match Visualizations:** Exports per-team cumulative xG timelines and completed-pass networks with `fma xg-timeline` and `fma pass-network`.
 - **CLI & Notebook Ready:** Ships the `fma` command-line tool, a starter EDA notebook, and 100% offline `pytest` fixtures.
 
 ## Quick Start
@@ -31,6 +32,8 @@ uv sync --extra dev
 uv run fma analyze tests/fixtures/sample_match_events.json
 uv run fma train-xg tests/fixtures/sample_match_events.json
 uv run fma shot-map tests/fixtures/sample_match_events.json --team "Home FC" --out outputs/home_shots.png
+uv run fma xg-timeline tests/fixtures/sample_match_events.json --out outputs/xg_timeline.png
+uv run fma pass-network tests/fixtures/sample_match_events.json --team "Home FC" --out outputs/home_passes.png
 ```
 
 Fetch a real StatsBomb Open Data match into the local cache (`data/raw/`):
