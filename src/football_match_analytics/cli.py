@@ -5,7 +5,14 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from football_match_analytics.events import extract_passes, extract_shots, summarize_match
+import pandas as pd
+
+from football_match_analytics.events import (
+    extract_carries,
+    extract_passes,
+    extract_shots,
+    summarize_match,
+)
 from football_match_analytics.loader import fetch_match_events, load_events_from_file
 from football_match_analytics.pitch import (
     render_calibration_curve,
@@ -14,6 +21,13 @@ from football_match_analytics.pitch import (
     render_xg_timeline,
 )
 from football_match_analytics.xg_model import predict_xg, save_model, train_xg_model
+from football_match_analytics.xt import (
+    load_xt_grid,
+    save_xt_grid,
+    score_xt,
+    summarize_xt_contributors,
+    train_xt_grid,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -63,6 +77,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_fetch.add_argument("--match-id", type=int, required=True, help="StatsBomb match ID.")
     p_fetch.add_argument("--cache-dir", default="data/raw", help="Local cache directory.")
     p_fetch.add_argument("--force", action="store_true", help="Re-download even if cached.")
+
+    p_xt = sub.add_parser("xt", help="Compute 12x8 Expected Threat (xT) and top contributors.")
+    p_xt.add_argument("events_json", help="Path to a StatsBomb events JSON file.")
+    p_xt.add_argument("--top", type=int, default=10, help="Number of top contributors to print.")
+    p_xt.add_argument("--grid-out", default=None, help="Optional JSON path to save the xT grid.")
+    p_xt.add_argument("--grid-in", default=None, help="Optional JSON path to load an xT grid.")
 
     return parser
 
@@ -150,6 +170,36 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "fetch":
         events = fetch_match_events(args.match_id, cache_dir=args.cache_dir, force=args.force)
         print(f"Cached {len(events)} events for match {args.match_id} in {args.cache_dir}")
+        return 0
+
+    if args.command == "xt":
+        events = load_events_from_file(args.events_json)
+        if args.grid_in:
+            grid = load_xt_grid(args.grid_in)
+            print(f"Loaded xT grid ({grid.shape[1]}x{grid.shape[0]}) from {args.grid_in}")
+        else:
+            grid, info = train_xt_grid(events)
+            print(
+                f"xT grid ({grid.shape[1]}x{grid.shape[0]}) | "
+                f"iters={info['iterations']} converged={info['converged']}"
+            )
+        if args.grid_out:
+            saved = save_xt_grid(grid, args.grid_out)
+            print(f"Saved xT grid to {saved}")
+
+        passes = extract_passes(events)
+        carries = extract_carries(events)
+        frames = [df for df in (passes, carries) if not df.empty]
+        if not frames:
+            print("No pass or carry actions found.")
+            return 0
+        actions = pd.concat(frames, ignore_index=True)
+        scored = score_xt(actions, grid)
+        contributors = summarize_xt_contributors(scored, top_n=args.top)
+        if contributors.empty:
+            print("No completed pass or carry actions found.")
+        else:
+            print(contributors.to_string(index=False))
         return 0
 
     return 1

@@ -118,3 +118,19 @@ def test_cli_train_xg_both_and_calibration(tmp_path: Path, capsys) -> None:
     assert "brier=" in out
     assert cal_path.is_file()
     assert cal_path.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_cli_xt_train_save_and_load(tmp_path: Path, capsys) -> None:
+    grid_path = tmp_path / "xt_grid.json"
+    code = main(["xt", FIXTURE, "--top", "3", "--grid-out", str(grid_path)])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "xT grid (12x8)" in out
+    assert "Saved xT grid" in out
+    assert grid_path.is_file()
+
+    code_load = main(["xt", FIXTURE, "--grid-in", str(grid_path), "--top", "2"])
+    out_load = capsys.readouterr().out
+    assert code_load == 0
+    assert "Loaded xT grid (12x8)" in out_load
+    assert "total_xt" in out_load

@@ -10,6 +10,7 @@ import pandas as pd
 from football_match_analytics.events import (
     compute_freeze_frame_features,
     compute_shot_geometry,
+    extract_carries,
     extract_passes,
     extract_shots,
     summarize_match,
@@ -148,3 +149,35 @@ def test_extract_shots_freeze_frame_mixed_and_missing() -> None:
     assert shots.loc[0, "closest_defender_dist"] == 5.0
     assert math.isnan(shots.loc[1, "defenders_in_triangle"])
     assert math.isnan(shots.loc[1, "gk_dist_to_goal"])
+
+
+def test_extract_carries_handles_valid_and_empty() -> None:
+    empty = extract_carries([])
+    assert empty.empty
+    assert "end_x" in empty.columns
+
+    events = [
+        {
+            "id": "c-1",
+            "minute": 12,
+            "type": {"name": "Carry"},
+            "team": {"name": "Home FC"},
+            "player": {"name": "Runner"},
+            "location": [50.0, 40.0],
+            "carry": {"end_location": [72.0, 40.0]},
+        },
+        {
+            "id": "c-2",
+            "minute": 15,
+            "type": {"name": "Carry"},
+            "team": {"name": "Home FC"},
+            "player": {"name": "Holder"},
+            "location": [30.0, 40.0],
+            "carry": {"end_location": [25.0, 40.0]},
+        },
+    ]
+    carries = extract_carries(events)
+    assert len(carries) == 2
+    assert math.isclose(carries.loc[0, "length"], 22.0, abs_tol=1e-6)
+    assert bool(carries.loc[0, "progressive"]) is True
+    assert bool(carries.loc[1, "progressive"]) is False

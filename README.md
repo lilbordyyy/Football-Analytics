@@ -17,7 +17,7 @@
 ## Highlights
 
 - **Cached StatsBomb Loader:** Downloads competitions, matches, and events JSON once using Python's stdlib `urllib` and saves atomically to `data/raw/` for offline work.
-- **Shot & Pass Extraction:** Computes exact goal distance, visible goal angle, completion rates, and progressive-pass counts on StatsBomb's 120×80 pitch.
+- **Shot, Pass & Carry Extraction:** Computes exact goal distance, visible goal angle, completion rates, progressive actions, and 12×8 Markov Expected Threat (`xT`) added via `fma xt`.
 - **xG Models & Calibration:** Extracts optional `shot.freeze_frame` spatial features, trains Logistic Regression or `HistGradientBoostingClassifier` pipelines (`--model logreg|hgb|both`), and exports dark-mode calibration curves vs StatsBomb xG.
 - **Dark-Mode Shot Maps:** Renders attacking-half shot maps sized by xG and colored by outcome (goals vs non-goals) directly to PNG without a GUI backend.
 - **Match Visualizations:** Exports per-team cumulative xG timelines and completed-pass networks with `fma xg-timeline` and `fma pass-network`.
@@ -34,6 +34,7 @@ uv run fma train-xg tests/fixtures/sample_match_events.json --model both --calib
 uv run fma shot-map tests/fixtures/sample_match_events.json --team "Home FC" --out outputs/home_shots.png
 uv run fma xg-timeline tests/fixtures/sample_match_events.json --out outputs/xg_timeline.png
 uv run fma pass-network tests/fixtures/sample_match_events.json --team "Home FC" --out outputs/home_passes.png
+uv run fma xt tests/fixtures/sample_match_events.json --top 5
 ```
 
 Fetch a real StatsBomb Open Data match into the local cache (`data/raw/`):

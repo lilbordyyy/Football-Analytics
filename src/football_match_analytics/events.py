@@ -53,6 +53,19 @@ PASS_COLUMNS = [
     "progressive",
 ]
 
+CARRY_COLUMNS = [
+    "event_id",
+    "minute",
+    "team",
+    "player",
+    "x",
+    "y",
+    "end_x",
+    "end_y",
+    "length",
+    "progressive",
+]
+
 
 def compute_shot_geometry(x: float, y: float) -> tuple[float, float]:
     """Return (distance_to_goal_center, visible_goal_angle_radians) on a 120x80 pitch."""
@@ -210,6 +223,14 @@ def extract_shots(events: list[dict[str, Any]]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=SHOT_COLUMNS)
 
 
+def _is_progressive(x: float, y: float, end_x: float, end_y: float) -> bool:
+    """Return True when an action moves significantly closer to the opponent's goal."""
+    dist_start = math.hypot(GOAL_CENTER[0] - x, GOAL_CENTER[1] - y)
+    dist_end = math.hypot(GOAL_CENTER[0] - end_x, GOAL_CENTER[1] - end_y)
+    gain = dist_start - dist_end
+    return (gain >= 10.0 and x >= 40.0) or gain >= 15.0
+
+
 def extract_passes(events: list[dict[str, Any]]) -> pd.DataFrame:
     """Extract pass events with completion and progressive-pass flags."""
     rows: list[dict[str, Any]] = []
@@ -225,10 +246,7 @@ def extract_passes(events: list[dict[str, Any]]) -> pd.DataFrame:
         end_x, end_y = float(end_loc[0]), float(end_loc[1])
         length = math.hypot(end_x - x, end_y - y)
         completed = "outcome" not in p
-        dist_start = math.hypot(GOAL_CENTER[0] - x, GOAL_CENTER[1] - y)
-        dist_end = math.hypot(GOAL_CENTER[0] - end_x, GOAL_CENTER[1] - end_y)
-        gain = dist_start - dist_end
-        progressive = completed and ((gain >= 10.0 and x >= 40.0) or gain >= 15.0)
+        progressive = completed and _is_progressive(x, y, end_x, end_y)
         rows.append(
             {
                 "event_id": ev.get("id", ""),
@@ -246,6 +264,36 @@ def extract_passes(events: list[dict[str, Any]]) -> pd.DataFrame:
             }
         )
     return pd.DataFrame(rows, columns=PASS_COLUMNS)
+
+
+def extract_carries(events: list[dict[str, Any]]) -> pd.DataFrame:
+    """Extract ball-carry events with start/end coordinates and progressive flags."""
+    rows: list[dict[str, Any]] = []
+    for ev in events:
+        if ev.get("type", {}).get("name") != "Carry":
+            continue
+        loc = ev.get("location")
+        carry = ev.get("carry") or {}
+        end_loc = carry.get("end_location")
+        if not loc or len(loc) < 2 or not end_loc or len(end_loc) < 2:
+            continue
+        x, y = float(loc[0]), float(loc[1])
+        end_x, end_y = float(end_loc[0]), float(end_loc[1])
+        rows.append(
+            {
+                "event_id": ev.get("id", ""),
+                "minute": int(ev.get("minute", 0)),
+                "team": ev.get("team", {}).get("name", "Unknown"),
+                "player": ev.get("player", {}).get("name", "Unknown"),
+                "x": x,
+                "y": y,
+                "end_x": end_x,
+                "end_y": end_y,
+                "length": math.hypot(end_x - x, end_y - y),
+                "progressive": _is_progressive(x, y, end_x, end_y),
+            }
+        )
+    return pd.DataFrame(rows, columns=CARRY_COLUMNS)
 
 
 def summarize_match(
