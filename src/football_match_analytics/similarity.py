@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from sklearn.metrics.pairwise import cosine_similarity
-from sklearn.preprocessing import StandardScaler
 
-from football_match_analytics.events import extract_passes, extract_shots
+from football_match_analytics.events import _is_progressive, extract_passes, extract_shots
 from football_match_analytics.loader import load_events_from_file
+
+_DEFAULT_EXTRACT_SHOTS = extract_shots
+_DEFAULT_EXTRACT_PASSES = extract_passes
 
 FEATURE_COLUMNS = [
     "shots_per90",
@@ -112,6 +114,172 @@ def _extract_lineup_teams(events: list[dict[str, Any]]) -> dict[str, str]:
     return teams
 
 
+def _accumulate_match_fast(
+    match_events: list[dict[str, Any]],
+    totals: dict[str, dict[str, Any]],
+    team_counts: dict[str, Counter[str]],
+) -> None:
+    """Single-pass per-match aggregation avoiding intermediate DataFrames and iterrows."""
+    max_minute = 90
+    starters: set[str] = set()
+    sub_on_raw: dict[str, float] = {}
+    sub_off_raw: dict[str, float] = {}
+    lineup_teams: dict[str, str] = {}
+    active_players: set[str] = set()
+
+    shot_stats: dict[str, list[Any]] = {}
+    shot_team_counts: dict[str, Counter[str]] = {}
+    pass_stats: dict[str, list[int]] = {}
+    pass_team_counts: dict[str, Counter[str]] = {}
+
+    for ev in match_events:
+        period_raw = ev.get("period", 1)
+        is_non_shootout = period_raw != 5
+        if is_non_shootout:
+            minute_val = ev.get("minute")
+            if minute_val is not None:
+                m_int = int(minute_val)
+                if m_int > max_minute:
+                    max_minute = m_int
+
+        ev_type_obj = ev.get("type")
+        if not ev_type_obj:
+            continue
+        ev_type = ev_type_obj.get("name")
+
+        if ev_type == "Pass":
+            loc = ev.get("location")
+            p = ev.get("pass") or {}
+            end_loc = p.get("end_location")
+            if not loc or len(loc) < 2 or not end_loc or len(end_loc) < 2:
+                continue
+            name = str((ev.get("player") or {}).get("name", "Unknown"))
+            team = str((ev.get("team") or {}).get("name", "Unknown"))
+            active_players.add(name)
+            completed = "outcome" not in p
+            prog = (
+                1
+                if completed
+                and _is_progressive(
+                    float(loc[0]), float(loc[1]), float(end_loc[0]), float(end_loc[1])
+                )
+                else 0
+            )
+            ps = pass_stats.get(name)
+            if ps is None:
+                pass_stats[name] = [1, 1 if completed else 0, prog]
+            else:
+                ps[0] += 1
+                if completed:
+                    ps[1] += 1
+                    ps[2] += prog
+            ptc = pass_team_counts.get(name)
+            if ptc is None:
+                pass_team_counts[name] = Counter({team: 1})
+            else:
+                ptc[team] += 1
+        elif ev_type == "Shot":
+            loc = ev.get("location")
+            if not loc or len(loc) < 2:
+                continue
+            period_value = ev.get("period")
+            period = int(period_value) if period_value is not None else 1
+            if period == 5:
+                continue
+            shot = ev.get("shot") or {}
+            name = str((ev.get("player") or {}).get("name", "Unknown"))
+            team = str((ev.get("team") or {}).get("name", "Unknown"))
+            active_players.add(name)
+            xg_raw = shot.get("statsbomb_xg", 0.0)
+            xg_val = float(xg_raw) if xg_raw is not None else 0.0
+            if math.isnan(xg_val):
+                xg_val = 0.0
+            ss = shot_stats.get(name)
+            if ss is None:
+                shot_stats[name] = [1, xg_val]
+            else:
+                ss[0] += 1
+                ss[1] += xg_val
+            stc = shot_team_counts.get(name)
+            if stc is None:
+                shot_team_counts[name] = Counter({team: 1})
+            else:
+                stc[team] += 1
+        elif ev_type == "Starting XI" and is_non_shootout:
+            team_name = (ev.get("team") or {}).get("name")
+            for item in (ev.get("tactics") or {}).get("lineup") or []:
+                pname = (item.get("player") or {}).get("name")
+                if pname:
+                    pstr = str(pname)
+                    starters.add(pstr)
+                    if team_name:
+                        lineup_teams[pstr] = str(team_name)
+        elif ev_type == "Substitution" and is_non_shootout:
+            minute = float(ev.get("minute") or 0)
+            team_name = (ev.get("team") or {}).get("name")
+            out_name = (ev.get("player") or {}).get("name")
+            in_name = ((ev.get("substitution") or {}).get("replacement") or {}).get("name")
+            if out_name:
+                ostr = str(out_name)
+                sub_off_raw[ostr] = minute
+                if team_name:
+                    lineup_teams[ostr] = str(team_name)
+            if in_name:
+                istr = str(in_name)
+                sub_on_raw[istr] = minute
+                if team_name:
+                    lineup_teams[istr] = str(team_name)
+
+    match_duration = float(max_minute)
+    for player in active_players | starters | set(sub_on_raw) | set(sub_off_raw):
+        if player in starters or player in sub_on_raw or player in sub_off_raw:
+            start = (
+                0.0
+                if player in starters
+                else (min(match_duration, sub_on_raw[player]) if player in sub_on_raw else 0.0)
+            )
+            end = (
+                min(match_duration, sub_off_raw[player])
+                if player in sub_off_raw
+                else match_duration
+            )
+            played = max(1.0, end - start)
+        else:
+            played = match_duration
+        stat = totals.get(player)
+        if stat is None:
+            stat = {
+                "minutes": 0.0,
+                "shots": 0,
+                "xg": 0.0,
+                "passes": 0,
+                "completed": 0,
+                "prog": 0,
+            }
+            totals[player] = stat
+        stat["minutes"] += played
+        tc = team_counts.get(player)
+        if tc is None:
+            tc = Counter()
+            team_counts[player] = tc
+        lteam = lineup_teams.get(player)
+        if lteam is not None:
+            tc[lteam] += 1
+
+    for name, (scount, sxg) in shot_stats.items():
+        stat = totals[name]
+        stat["shots"] += scount
+        stat["xg"] += sxg
+        team_counts[name].update(shot_team_counts[name])
+
+    for name, (pcount, ccount, progcount) in pass_stats.items():
+        stat = totals[name]
+        stat["passes"] += pcount
+        stat["completed"] += ccount
+        stat["prog"] += progcount
+        team_counts[name].update(pass_team_counts[name])
+
+
 def build_player_feature_vectors(
     events_or_matches: list[dict[str, Any]] | list[list[dict[str, Any]]],
     min_minutes: float = 0.0,
@@ -129,8 +297,15 @@ def build_player_feature_vectors(
 
     totals: dict[str, dict[str, Any]] = {}
     team_counts: dict[str, Counter[str]] = {}
+    use_fast_path = (
+        extract_shots is _DEFAULT_EXTRACT_SHOTS and extract_passes is _DEFAULT_EXTRACT_PASSES
+    )
 
     for match_events in matches:
+        if use_fast_path:
+            _accumulate_match_fast(match_events, totals, team_counts)
+            continue
+
         shots = extract_shots(match_events)
         passes = extract_passes(match_events)
         if "is_shootout" in shots.columns:
@@ -150,21 +325,31 @@ def build_player_feature_vectors(
             if player in lineup_teams:
                 team_counts[player][lineup_teams[player]] += 1
 
-        for _, row in shots.iterrows():
-            name = str(row["player"])
-            team = str(row["team"])
-            totals[name]["shots"] += 1
-            xg_val = float(row["statsbomb_xg"]) if pd.notna(row["statsbomb_xg"]) else 0.0
-            totals[name]["xg"] += xg_val
-            team_counts[name][team] += 1
+        if not shots.empty:
+            for player_val, team_val, xg_raw in zip(
+                shots["player"], shots["team"], shots["statsbomb_xg"], strict=False
+            ):
+                name = str(player_val)
+                team = str(team_val)
+                totals[name]["shots"] += 1
+                xg_val = float(xg_raw) if pd.notna(xg_raw) else 0.0
+                totals[name]["xg"] += xg_val
+                team_counts[name][team] += 1
 
-        for _, row in passes.iterrows():
-            name = str(row["player"])
-            team = str(row["team"])
-            totals[name]["passes"] += 1
-            totals[name]["completed"] += int(bool(row["completed"]))
-            totals[name]["prog"] += int(bool(row["progressive"]))
-            team_counts[name][team] += 1
+        if not passes.empty:
+            for player_val, team_val, comp_val, prog_val in zip(
+                passes["player"],
+                passes["team"],
+                passes["completed"],
+                passes["progressive"],
+                strict=False,
+            ):
+                name = str(player_val)
+                team = str(team_val)
+                totals[name]["passes"] += 1
+                totals[name]["completed"] += int(bool(comp_val))
+                totals[name]["prog"] += int(bool(prog_val))
+                team_counts[name][team] += 1
 
     rows: list[dict[str, Any]] = []
     for name in sorted(totals):
@@ -221,12 +406,29 @@ def rank_similar_players(
     target_pos = int(np.flatnonzero(match_mask)[0])
     target_name = str(vectors.iloc[target_pos]["player"])
     features = vectors[available].apply(pd.to_numeric, errors="coerce").fillna(0.0)
-    if len(features) > 1:
-        standardized = StandardScaler().fit_transform(features)
+    matrix = features.to_numpy(dtype=np.float64)
+    if len(matrix) > 1:
+        mean = np.mean(matrix, axis=0)
+        std = np.sqrt(np.var(matrix, axis=0))
+        scale_thresh = 10.0 * np.finfo(np.float64).eps * np.maximum(np.abs(mean), 1.0)
+        scale = np.where(std <= scale_thresh, 1.0, std)
+        standardized = (matrix - mean) / scale
     else:
-        standardized = features.to_numpy(dtype=float)
+        standardized = matrix
 
-    similarities = cosine_similarity(standardized[target_pos : target_pos + 1], standardized)[0]
+    target = standardized[target_pos]
+    target_norm = float(np.linalg.norm(target))
+    if target_norm == 0.0:
+        similarities = np.zeros(len(standardized), dtype=np.float64)
+    else:
+        row_norms = np.linalg.norm(standardized, axis=1)
+        denom = target_norm * row_norms
+        similarities = np.divide(
+            standardized @ target,
+            denom,
+            out=np.zeros(len(standardized), dtype=np.float64),
+            where=denom > 0.0,
+        )
 
     ranked = vectors.copy()
     ranked["similarity"] = similarities

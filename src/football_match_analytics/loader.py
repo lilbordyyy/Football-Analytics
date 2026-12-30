@@ -9,9 +9,10 @@ import tempfile
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pandas as pd
+if TYPE_CHECKING:
+    import pandas as pd
 
 STATSBOMB_BASE_URL = "https://raw.githubusercontent.com/statsbomb/open-data/master/data"
 INDEX_DB_FILENAME = "cache_index.sqlite"
@@ -82,12 +83,20 @@ def fetch_matches(
     force: bool = False,
 ) -> list[dict[str, Any]]:
     """Fetch matches for a StatsBomb competition and season."""
+    rel_path = f"matches/{competition_id}/{season_id}.json"
     matches = fetch_json_cached(
-        f"matches/{competition_id}/{season_id}.json",
+        rel_path,
         cache_dir=cache_dir,
         force=force,
     )
-    _upsert_matches_index(cache_dir, matches)
+    source_file = Path(cache_dir) / rel_path
+    _upsert_matches_index(
+        cache_dir,
+        matches,
+        source_entry=(f"{competition_id}/{season_id}.json", source_file)
+        if source_file.is_file()
+        else None,
+    )
     return matches
 
 
@@ -121,6 +130,16 @@ def _ensure_index_schema(conn: sqlite3.Connection) -> None:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS index_sources (
+            rel_path TEXT PRIMARY KEY,
+            mtime_ns INTEGER NOT NULL,
+            size INTEGER NOT NULL,
+            ino INTEGER NOT NULL
+        )
+        """
+    )
 
 
 def _extract_match_row(match: dict[str, Any]) -> tuple[Any, ...] | None:
@@ -145,11 +164,21 @@ def _extract_match_row(match: dict[str, Any]) -> tuple[Any, ...] | None:
     )
 
 
-def _upsert_matches_index(cache_dir: Path | str, matches: list[dict[str, Any]]) -> Path:
+def _upsert_matches_index(
+    cache_dir: Path | str,
+    matches: list[dict[str, Any]],
+    source_entry: tuple[str, Path] | None = None,
+) -> Path:
     """Persist StatsBomb match metadata rows into the local SQLite index."""
     db_path = _index_db_path(cache_dir)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     rows = [row for row in (_extract_match_row(m) for m in matches) if row is not None]
+    source_row: tuple[str, int, int, int] | None = None
+    if source_entry is not None:
+        rel_key, source_file = source_entry
+        if source_file.is_file():
+            st = source_file.stat()
+            source_row = (rel_key, st.st_mtime_ns, st.st_size, st.st_ino)
     conn = sqlite3.connect(db_path)
     try:
         with conn:
@@ -164,20 +193,122 @@ def _upsert_matches_index(cache_dir: Path | str, matches: list[dict[str, Any]]) 
                     """,
                     rows,
                 )
+            if source_row is not None:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO index_sources (rel_path, mtime_ns, size, ino)
+                    VALUES (?, ?, ?, ?)
+                    """,
+                    source_row,
+                )
     finally:
         conn.close()
     return db_path
 
 
+def _scan_match_files(base: Path) -> dict[str, tuple[Path, int, int, int]]:
+    """Collect stat metadata for cached matches/*/*.json files without parsing JSON."""
+    matches_dir = base / "matches"
+    if not matches_dir.is_dir():
+        return {}
+    found: dict[str, tuple[Path, int, int, int]] = {}
+    with os.scandir(matches_dir) as comp_it:
+        for comp_entry in comp_it:
+            if not comp_entry.is_dir():
+                continue
+            comp_name = comp_entry.name
+            with os.scandir(comp_entry.path) as season_it:
+                for season_entry in season_it:
+                    if not season_entry.name.endswith(".json") or not season_entry.is_file():
+                        continue
+                    st = season_entry.stat()
+                    rel_key = f"{comp_name}/{season_entry.name}"
+                    found[rel_key] = (
+                        Path(season_entry.path),
+                        st.st_mtime_ns,
+                        st.st_size,
+                        st.st_ino,
+                    )
+    return found
+
+
+def _sync_cache_index_conn(conn: sqlite3.Connection, base: Path) -> None:
+    """Incrementally sync cached matches/*/*.json files into an open SQLite connection."""
+    disk_files = _scan_match_files(base)
+    recorded: dict[str, tuple[int, int, int]] | None = None
+    try:
+        recorded = {
+            rel_path: (mtime_ns, size, ino)
+            for rel_path, mtime_ns, size, ino in conn.execute(
+                "SELECT rel_path, mtime_ns, size, ino FROM index_sources"
+            )
+        }
+    except sqlite3.OperationalError:
+        recorded = None
+
+    if recorded is not None:
+        if len(recorded) == len(disk_files) and all(
+            recorded.get(rel_key) == (mt, sz, ino)
+            for rel_key, (_, mt, sz, ino) in disk_files.items()
+        ):
+            return
+
+    removed = set(recorded) - set(disk_files) if recorded is not None else set()
+    if removed:
+        keys_to_load = sorted(disk_files)
+    else:
+        keys_to_load = sorted(
+            rel_key
+            for rel_key, (_, mt, sz, ino) in disk_files.items()
+            if recorded is None or recorded.get(rel_key) != (mt, sz, ino)
+        )
+
+    rows_to_upsert: list[tuple[Any, ...]] = []
+    source_rows: list[tuple[str, int, int, int]] = []
+    for rel_key in keys_to_load:
+        file_path, mt, sz, ino = disk_files[rel_key]
+        for match in load_events_from_file(file_path):
+            row = _extract_match_row(match)
+            if row is not None:
+                rows_to_upsert.append(row)
+        source_rows.append((rel_key, mt, sz, ino))
+
+    with conn:
+        _ensure_index_schema(conn)
+        if removed:
+            conn.execute("DELETE FROM matches")
+            conn.execute("DELETE FROM index_sources")
+        if rows_to_upsert:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO matches (
+                    match_id, competition_id, season_id, competition, season,
+                    match_date, home_team, away_team, home_score, away_score
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows_to_upsert,
+            )
+        if source_rows:
+            conn.executemany(
+                """
+                INSERT OR REPLACE INTO index_sources (rel_path, mtime_ns, size, ino)
+                VALUES (?, ?, ?, ?)
+                """,
+                source_rows,
+            )
+
+
 def sync_cache_index(cache_dir: Path | str = Path("data/raw")) -> Path:
     """Rebuild/update the SQLite match index from cached matches/*/*.json files."""
     base = Path(cache_dir)
-    matches_dir = base / "matches"
-    all_matches: list[dict[str, Any]] = []
-    if matches_dir.is_dir():
-        for json_file in sorted(matches_dir.glob("*/*.json")):
-            all_matches.extend(load_events_from_file(json_file))
-    return _upsert_matches_index(base, all_matches)
+    db_path = _index_db_path(base)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path)
+    try:
+        _sync_cache_index_conn(conn, base)
+    finally:
+        conn.close()
+    return db_path
 
 
 def fetch_competition_events(
@@ -233,6 +364,8 @@ def search_cached_matches(
     limit: int | None = None,
 ) -> pd.DataFrame:
     """Search cached StatsBomb matches by team, competition, season, or match_id."""
+    import pandas as pd
+
     columns = [
         "match_id",
         "date",
@@ -244,10 +377,12 @@ def search_cached_matches(
         "cached",
     ]
     base = Path(cache_dir)
-    db_path = sync_cache_index(base)
-    if not db_path.is_file():
+    db_path = _index_db_path(base)
+    matches_dir = base / "matches"
+    if not db_path.is_file() and not matches_dir.is_dir():
         return pd.DataFrame(columns=columns)
 
+    db_path.parent.mkdir(parents=True, exist_ok=True)
     needle = query.strip().lower()
     sql = """
         SELECT match_id, match_date, competition, season,
@@ -271,14 +406,16 @@ def search_cached_matches(
 
     conn = sqlite3.connect(db_path)
     try:
+        _sync_cache_index_conn(conn, base)
         rows = conn.execute(sql, params).fetchall()
     finally:
         conn.close()
 
+    events_dir = base / "events"
     records: list[dict[str, Any]] = []
     for match_id, match_date, comp, season, home, away, h_score, a_score in rows:
         score = f"{h_score} - {a_score}" if h_score is not None and a_score is not None else ""
-        is_cached = (base / "events" / f"{match_id}.json").is_file()
+        is_cached = (events_dir / f"{match_id}.json").is_file()
         records.append(
             {
                 "match_id": match_id,
@@ -299,6 +436,8 @@ def search_cached_competitions(
     cache_dir: Path | str = Path("data/raw"),
 ) -> pd.DataFrame:
     """Search cached competitions.json by competition, season, or country name."""
+    import pandas as pd
+
     columns = ["competition_id", "season_id", "competition", "season", "country"]
     comp_file = Path(cache_dir) / "competitions.json"
     if not comp_file.is_file():

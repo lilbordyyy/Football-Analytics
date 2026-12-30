@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -11,13 +12,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from football_match_analytics.events import (
-    PITCH_LENGTH,
-    PITCH_WIDTH,
-    extract_carries,
-    extract_passes,
-    extract_shots,
-)
+from football_match_analytics.events import PITCH_LENGTH, PITCH_WIDTH
 
 XT_N_X = 12
 XT_N_Y = 8
@@ -75,64 +70,107 @@ def train_xt_grid(
         raise ValueError("max_iter must be at least 1.")
 
     n_cells = n_y * n_x
-    shot_counts = np.zeros(n_cells, dtype=np.float64)
-    goal_counts = np.zeros(n_cells, dtype=np.float64)
-    move_counts = np.zeros(n_cells, dtype=np.float64)
-    trans_counts = np.zeros((n_cells, n_cells), dtype=np.float64)
+    shot_counts_l = [0.0] * n_cells
+    goal_counts_l = [0.0] * n_cells
+    move_counts_l = [0.0] * n_cells
+    trans_counts_l = [0.0] * (n_cells * n_cells)
 
-    shots = extract_shots(events)
-    if "is_shootout" in shots.columns:
-        shots = shots.loc[~shots["is_shootout"]]
-    if not shots.empty:
-        s_iy, s_ix = _coords_to_cells(
-            shots["x"].to_numpy(dtype=np.float64),
-            shots["y"].to_numpy(dtype=np.float64),
-            n_x=n_x,
-            n_y=n_y,
-        )
-        s_cells = s_iy * n_x + s_ix
-        np.add.at(shot_counts, s_cells, 1.0)
-        np.add.at(goal_counts, s_cells, shots["is_goal"].to_numpy(dtype=np.float64))
+    max_x = n_x - 1
+    max_y = n_y - 1
+    floor = math.floor
 
-    passes = extract_passes(events)
-    if not passes.empty:
-        p_sy, p_sx = _coords_to_cells(
-            passes["x"].to_numpy(dtype=np.float64),
-            passes["y"].to_numpy(dtype=np.float64),
-            n_x=n_x,
-            n_y=n_y,
-        )
-        p_ey, p_ex = _coords_to_cells(
-            passes["end_x"].to_numpy(dtype=np.float64),
-            passes["end_y"].to_numpy(dtype=np.float64),
-            n_x=n_x,
-            n_y=n_y,
-        )
-        p_start = p_sy * n_x + p_sx
-        p_end = p_ey * n_x + p_ex
-        np.add.at(move_counts, p_start, 1.0)
-        completed_mask = passes["completed"].to_numpy(dtype=bool)
-        if np.any(completed_mask):
-            np.add.at(trans_counts, (p_start[completed_mask], p_end[completed_mask]), 1.0)
+    for ev in events:
+        ev_type_obj = ev.get("type")
+        if not ev_type_obj:
+            continue
+        ev_type = ev_type_obj.get("name")
+        if ev_type == "Pass":
+            loc = ev.get("location")
+            p = ev.get("pass") or {}
+            end_loc = p.get("end_location")
+            if not loc or len(loc) < 2 or not end_loc or len(end_loc) < 2:
+                continue
+            sx = floor((float(loc[0]) / PITCH_LENGTH) * n_x)
+            if sx < 0:
+                sx = 0
+            elif sx > max_x:
+                sx = max_x
+            sy = floor((float(loc[1]) / PITCH_WIDTH) * n_y)
+            if sy < 0:
+                sy = 0
+            elif sy > max_y:
+                sy = max_y
+            s_cell = sy * n_x + sx
+            move_counts_l[s_cell] += 1.0
+            if "outcome" not in p:
+                ex = floor((float(end_loc[0]) / PITCH_LENGTH) * n_x)
+                if ex < 0:
+                    ex = 0
+                elif ex > max_x:
+                    ex = max_x
+                ey = floor((float(end_loc[1]) / PITCH_WIDTH) * n_y)
+                if ey < 0:
+                    ey = 0
+                elif ey > max_y:
+                    ey = max_y
+                trans_counts_l[s_cell * n_cells + (ey * n_x + ex)] += 1.0
+        elif ev_type == "Carry":
+            loc = ev.get("location")
+            carry = ev.get("carry") or {}
+            end_loc = carry.get("end_location")
+            if not loc or len(loc) < 2 or not end_loc or len(end_loc) < 2:
+                continue
+            sx = floor((float(loc[0]) / PITCH_LENGTH) * n_x)
+            if sx < 0:
+                sx = 0
+            elif sx > max_x:
+                sx = max_x
+            sy = floor((float(loc[1]) / PITCH_WIDTH) * n_y)
+            if sy < 0:
+                sy = 0
+            elif sy > max_y:
+                sy = max_y
+            ex = floor((float(end_loc[0]) / PITCH_LENGTH) * n_x)
+            if ex < 0:
+                ex = 0
+            elif ex > max_x:
+                ex = max_x
+            ey = floor((float(end_loc[1]) / PITCH_WIDTH) * n_y)
+            if ey < 0:
+                ey = 0
+            elif ey > max_y:
+                ey = max_y
+            s_cell = sy * n_x + sx
+            move_counts_l[s_cell] += 1.0
+            trans_counts_l[s_cell * n_cells + (ey * n_x + ex)] += 1.0
+        elif ev_type == "Shot":
+            loc = ev.get("location")
+            if not loc or len(loc) < 2:
+                continue
+            period_value = ev.get("period")
+            period = int(period_value) if period_value is not None else 1
+            if period == 5:
+                continue
+            sx = floor((float(loc[0]) / PITCH_LENGTH) * n_x)
+            if sx < 0:
+                sx = 0
+            elif sx > max_x:
+                sx = max_x
+            sy = floor((float(loc[1]) / PITCH_WIDTH) * n_y)
+            if sy < 0:
+                sy = 0
+            elif sy > max_y:
+                sy = max_y
+            s_cell = sy * n_x + sx
+            shot_counts_l[s_cell] += 1.0
+            shot = ev.get("shot") or {}
+            if (shot.get("outcome") or {}).get("name") == "Goal":
+                goal_counts_l[s_cell] += 1.0
 
-    carries = extract_carries(events)
-    if not carries.empty:
-        c_sy, c_sx = _coords_to_cells(
-            carries["x"].to_numpy(dtype=np.float64),
-            carries["y"].to_numpy(dtype=np.float64),
-            n_x=n_x,
-            n_y=n_y,
-        )
-        c_ey, c_ex = _coords_to_cells(
-            carries["end_x"].to_numpy(dtype=np.float64),
-            carries["end_y"].to_numpy(dtype=np.float64),
-            n_x=n_x,
-            n_y=n_y,
-        )
-        c_start = c_sy * n_x + c_sx
-        c_end = c_ey * n_x + c_ex
-        np.add.at(move_counts, c_start, 1.0)
-        np.add.at(trans_counts, (c_start, c_end), 1.0)
+    shot_counts = np.asarray(shot_counts_l, dtype=np.float64)
+    goal_counts = np.asarray(goal_counts_l, dtype=np.float64)
+    move_counts = np.asarray(move_counts_l, dtype=np.float64)
+    trans_counts = np.asarray(trans_counts_l, dtype=np.float64).reshape((n_cells, n_cells))
 
     total_actions = shot_counts + move_counts
     p_shoot = np.divide(shot_counts, total_actions, out=np.zeros(n_cells), where=total_actions > 0)

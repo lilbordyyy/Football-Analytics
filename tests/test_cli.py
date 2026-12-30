@@ -252,3 +252,17 @@ def test_cli_search_competitions_fallback_and_empty(tmp_path: Path, capsys) -> N
     out = capsys.readouterr().out
     assert "Matching cached competitions" in out
     assert "FIFA World Cup" in out
+
+
+def test_cli_import_is_lazy_without_heavy_dependencies() -> None:
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, football_match_analytics.cli as cli; "
+        "cli.build_parser(); "
+        "loaded = [m for m in ('pandas', 'matplotlib', 'sklearn') if m in sys.modules]; "
+        "assert not loaded, loaded"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr

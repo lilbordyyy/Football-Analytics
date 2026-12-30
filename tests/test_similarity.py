@@ -272,3 +272,70 @@ def test_build_player_feature_vectors_handles_nullable_shootout_column(monkeypat
     vectors = build_player_feature_vectors([[{"minute": 90}]]).set_index("player")
     assert vectors.loc["P1", "xg_per90"] == pytest.approx(0.4)
     assert vectors.loc["P2", "xg_per90"] == pytest.approx(0.2)
+
+
+def test_rank_similar_players_matches_sklearn_with_constant_and_zero_vectors() -> None:
+    from sklearn.metrics.pairwise import cosine_similarity
+    from sklearn.preprocessing import StandardScaler
+
+    vectors = pd.DataFrame(
+        [
+            {
+                "player": "P1",
+                "team": "A",
+                "shots_per90": 2.0,
+                "xg_per90": 0.3,
+                "progressive_passes_per90": 5.0,
+                "pass_accuracy": 0.8,
+            },
+            {
+                "player": "P2",
+                "team": "A",
+                "shots_per90": 2.0,
+                "xg_per90": 0.5,
+                "progressive_passes_per90": 2.0,
+                "pass_accuracy": 0.8,
+            },
+            {
+                "player": "P3",
+                "team": "B",
+                "shots_per90": 2.0,
+                "xg_per90": 0.1,
+                "progressive_passes_per90": 6.0,
+                "pass_accuracy": 0.8,
+            },
+        ]
+    )
+    ranked = rank_similar_players("P1", vectors, top_k=2)
+
+    cols = ["shots_per90", "xg_per90", "progressive_passes_per90", "pass_accuracy"]
+    std = StandardScaler().fit_transform(vectors[cols])
+    expected_sims = cosine_similarity(std[0:1], std)[0]
+    for row in ranked.itertuples():
+        idx = int(vectors.index[vectors["player"] == row.player][0])
+        assert row.similarity == pytest.approx(round(float(expected_sims[idx]), 4), abs=1e-4)
+
+    # Identical rows yield zero standardized vectors (0.0 similarity, 1.0 distance)
+    identical = pd.DataFrame(
+        [
+            {
+                "player": "Same1",
+                "team": "A",
+                "shots_per90": 1.0,
+                "xg_per90": 0.1,
+                "progressive_passes_per90": 1.0,
+                "pass_accuracy": 0.5,
+            },
+            {
+                "player": "Same2",
+                "team": "B",
+                "shots_per90": 1.0,
+                "xg_per90": 0.1,
+                "progressive_passes_per90": 1.0,
+                "pass_accuracy": 0.5,
+            },
+        ]
+    )
+    same_ranked = rank_similar_players("Same1", identical, top_k=1)
+    assert float(same_ranked.iloc[0]["similarity"]) == 0.0
+    assert float(same_ranked.iloc[0]["distance"]) == 1.0

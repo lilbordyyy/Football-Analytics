@@ -112,6 +112,25 @@ def test_summarize_match_separates_shootout_shots_by_default() -> None:
     assert summarize_match(events, include_shootout=True).iloc[0]["statsbomb_xg"] == 1.0
 
 
+def test_summarize_match_empty_and_shootout_only_team() -> None:
+    empty = summarize_match([])
+    assert empty.empty
+    assert list(empty.columns) == [
+        "team",
+        "shots",
+        "goals",
+        "statsbomb_xg",
+        "passes",
+        "pass_accuracy",
+        "progressive_passes",
+    ]
+
+    only_so = summarize_match([_shot_event(period=5, outcome="Goal")])
+    assert len(only_so) == 1
+    assert only_so.iloc[0]["shots"] == 0
+    assert only_so.iloc[0]["shootout_goals"] == 1
+
+
 def test_compute_freeze_frame_features_missing_returns_nan() -> None:
     feats = compute_freeze_frame_features(108.0, 40.0, None)
     assert all(math.isnan(v) for v in feats.values())

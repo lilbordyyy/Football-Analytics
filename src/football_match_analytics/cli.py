@@ -3,45 +3,58 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 from pathlib import Path
+from typing import Any
 
-import pandas as pd
+_LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
+    "pd": ("pandas", None),
+    "extract_carries": ("football_match_analytics.events", "extract_carries"),
+    "extract_passes": ("football_match_analytics.events", "extract_passes"),
+    "extract_shots": ("football_match_analytics.events", "extract_shots"),
+    "summarize_match": ("football_match_analytics.events", "summarize_match"),
+    "fetch_competition_events": ("football_match_analytics.loader", "fetch_competition_events"),
+    "fetch_competitions": ("football_match_analytics.loader", "fetch_competitions"),
+    "fetch_match_events": ("football_match_analytics.loader", "fetch_match_events"),
+    "load_events_from_file": ("football_match_analytics.loader", "load_events_from_file"),
+    "search_cached_competitions": (
+        "football_match_analytics.loader",
+        "search_cached_competitions",
+    ),
+    "search_cached_matches": ("football_match_analytics.loader", "search_cached_matches"),
+    "render_calibration_curve": ("football_match_analytics.pitch", "render_calibration_curve"),
+    "render_pass_network": ("football_match_analytics.pitch", "render_pass_network"),
+    "render_shot_map": ("football_match_analytics.pitch", "render_shot_map"),
+    "render_xg_timeline": ("football_match_analytics.pitch", "render_xg_timeline"),
+    "generate_match_report": ("football_match_analytics.report", "generate_match_report"),
+    "find_similar_players": ("football_match_analytics.similarity", "find_similar_players"),
+    "load_events_source": ("football_match_analytics.similarity", "load_events_source"),
+    "predict_xg": ("football_match_analytics.xg_model", "predict_xg"),
+    "save_model": ("football_match_analytics.xg_model", "save_model"),
+    "split_xg_dataset": ("football_match_analytics.xg_model", "split_xg_dataset"),
+    "train_xg_model": ("football_match_analytics.xg_model", "train_xg_model"),
+    "load_xt_grid": ("football_match_analytics.xt", "load_xt_grid"),
+    "save_xt_grid": ("football_match_analytics.xt", "save_xt_grid"),
+    "score_xt": ("football_match_analytics.xt", "score_xt"),
+    "summarize_xt_contributors": ("football_match_analytics.xt", "summarize_xt_contributors"),
+    "train_xt_grid": ("football_match_analytics.xt", "train_xt_grid"),
+}
 
-from football_match_analytics.events import (
-    extract_carries,
-    extract_passes,
-    extract_shots,
-    summarize_match,
-)
-from football_match_analytics.loader import (
-    fetch_competition_events,
-    fetch_competitions,
-    fetch_match_events,
-    load_events_from_file,
-    search_cached_competitions,
-    search_cached_matches,
-)
-from football_match_analytics.pitch import (
-    render_calibration_curve,
-    render_pass_network,
-    render_shot_map,
-    render_xg_timeline,
-)
-from football_match_analytics.report import generate_match_report
-from football_match_analytics.similarity import find_similar_players, load_events_source
-from football_match_analytics.xg_model import (
-    predict_xg,
-    save_model,
-    split_xg_dataset,
-    train_xg_model,
-)
-from football_match_analytics.xt import (
-    load_xt_grid,
-    save_xt_grid,
-    score_xt,
-    summarize_xt_contributors,
-    train_xt_grid,
-)
+
+def _resolve(name: str) -> Any:
+    """Resolve a lazily imported symbol while respecting module-level monkeypatches."""
+    if name in globals():
+        return globals()[name]
+    target = _LAZY_IMPORTS.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    module_name, attr_name = target
+    module = importlib.import_module(module_name)
+    return module if attr_name is None else getattr(module, attr_name)
+
+
+def __getattr__(name: str) -> Any:
+    return _resolve(name)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -176,33 +189,35 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "analyze":
-        events = load_events_from_file(args.events_json)
-        summary = summarize_match(events)
+        events = _resolve("load_events_from_file")(args.events_json)
+        summary = _resolve("summarize_match")(events)
         print(summary.to_string(index=False))
         return 0
 
     if args.command == "shot-map":
-        events = load_events_from_file(args.events_json)
-        shots = extract_shots(events)
+        events = _resolve("load_events_from_file")(args.events_json)
+        shots = _resolve("extract_shots")(events)
         title = args.title
         if args.team:
             shots = shots[shots["team"] == args.team]
             if title == "Match Shot Map":
                 title = f"{args.team} Shot Map"
-        out_path = render_shot_map(shots, args.out, title=title)
+        out_path = _resolve("render_shot_map")(shots, args.out, title=title)
         print(f"Saved shot map to {out_path}")
         return 0
 
     if args.command == "xg-timeline":
-        events = load_events_from_file(args.events_json)
-        out_path = render_xg_timeline(extract_shots(events), args.out, title=args.title)
+        events = _resolve("load_events_from_file")(args.events_json)
+        shots = _resolve("extract_shots")(events)
+        out_path = _resolve("render_xg_timeline")(shots, args.out, title=args.title)
         print(f"Saved xG timeline to {out_path}")
         return 0
 
     if args.command == "pass-network":
-        events = load_events_from_file(args.events_json)
-        out_path = render_pass_network(
-            extract_passes(events),
+        events = _resolve("load_events_from_file")(args.events_json)
+        passes = _resolve("extract_passes")(events)
+        out_path = _resolve("render_pass_network")(
+            passes,
             args.out,
             team=args.team,
             title=args.title,
@@ -212,8 +227,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "train-xg":
-        events = load_events_from_file(args.events_json)
-        shots = extract_shots(events)
+        events = _resolve("load_events_from_file")(args.events_json)
+        shots = _resolve("extract_shots")(events)
+        train_xg_model = _resolve("train_xg_model")
         if "is_shootout" in shots.columns:
             shots = shots.loc[~shots["is_shootout"].eq(True)]
         if args.model == "logreg":
@@ -236,13 +252,13 @@ def main(argv: list[str] | None = None) -> int:
 
         selected_label, selected_model, _ = results[-1]
         if args.out_model:
-            saved = save_model(selected_model, Path(args.out_model))
+            saved = _resolve("save_model")(selected_model, Path(args.out_model))
             print(f"Saved model to {saved}")
         if args.calibration_out:
-            _, eval_shots = split_xg_dataset(shots)
-            preds = predict_xg(selected_model, eval_shots)
+            _, eval_shots = _resolve("split_xg_dataset")(shots)
+            preds = _resolve("predict_xg")(selected_model, eval_shots)
             sb_xg = eval_shots["statsbomb_xg"] if "statsbomb_xg" in eval_shots.columns else None
-            cal_path = render_calibration_curve(
+            cal_path = _resolve("render_calibration_curve")(
                 eval_shots["is_goal"],
                 preds,
                 args.calibration_out,
@@ -253,12 +269,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "fetch":
-        events = fetch_match_events(args.match_id, cache_dir=args.cache_dir, force=args.force)
+        events = _resolve("fetch_match_events")(
+            args.match_id, cache_dir=args.cache_dir, force=args.force
+        )
         print(f"Cached {len(events)} events for match {args.match_id} in {args.cache_dir}")
         return 0
 
     if args.command == "fetch-competition":
-        summary = fetch_competition_events(
+        summary = _resolve("fetch_competition_events")(
             args.competition_id,
             args.season_id,
             cache_dir=args.cache_dir,
@@ -274,12 +292,14 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "search":
         if args.refresh:
-            fetch_competitions(cache_dir=args.cache_dir, force=True)
-        matches_df = search_cached_matches(args.query, cache_dir=args.cache_dir, limit=args.limit)
+            _resolve("fetch_competitions")(cache_dir=args.cache_dir, force=True)
+        matches_df = _resolve("search_cached_matches")(
+            args.query, cache_dir=args.cache_dir, limit=args.limit
+        )
         if not matches_df.empty:
             print(matches_df.to_string(index=False))
             return 0
-        comps_df = search_cached_competitions(args.query, cache_dir=args.cache_dir)
+        comps_df = _resolve("search_cached_competitions")(args.query, cache_dir=args.cache_dir)
         if not comps_df.empty:
             print("No cached matches matched. Matching cached competitions:")
             print(comps_df.head(args.limit).to_string(index=False))
@@ -291,29 +311,29 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "xt":
-        events = load_events_from_file(args.events_json)
+        events = _resolve("load_events_from_file")(args.events_json)
         if args.grid_in:
-            grid = load_xt_grid(args.grid_in)
+            grid = _resolve("load_xt_grid")(args.grid_in)
             print(f"Loaded xT grid ({grid.shape[1]}x{grid.shape[0]}) from {args.grid_in}")
         else:
-            grid, info = train_xt_grid(events)
+            grid, info = _resolve("train_xt_grid")(events)
             print(
                 f"xT grid ({grid.shape[1]}x{grid.shape[0]}) | "
                 f"iters={info['iterations']} converged={info['converged']}"
             )
         if args.grid_out:
-            saved = save_xt_grid(grid, args.grid_out)
+            saved = _resolve("save_xt_grid")(grid, args.grid_out)
             print(f"Saved xT grid to {saved}")
 
-        passes = extract_passes(events)
-        carries = extract_carries(events)
+        passes = _resolve("extract_passes")(events)
+        carries = _resolve("extract_carries")(events)
         frames = [df for df in (passes, carries) if not df.empty]
         if not frames:
             print("No pass or carry actions found.")
             return 0
-        actions = pd.concat(frames, ignore_index=True)
-        scored = score_xt(actions, grid)
-        contributors = summarize_xt_contributors(scored, top_n=args.top)
+        actions = _resolve("pd").concat(frames, ignore_index=True)
+        scored = _resolve("score_xt")(actions, grid)
+        contributors = _resolve("summarize_xt_contributors")(scored, top_n=args.top)
         if contributors.empty:
             print("No completed pass or carry actions found.")
         else:
@@ -321,16 +341,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "report":
-        events = load_events_from_file(args.events_json)
-        out_path = generate_match_report(events, args.out)
+        events = _resolve("load_events_from_file")(args.events_json)
+        out_path = _resolve("generate_match_report")(events, args.out)
         print(f"Saved match dossier to {out_path}")
         return 0
 
     if args.command == "similar":
         source = args.events_option or args.events_json
         try:
-            matches = load_events_source(source)
-            ranked = find_similar_players(
+            matches = _resolve("load_events_source")(source)
+            ranked = _resolve("find_similar_players")(
                 args.player,
                 matches,
                 top_k=args.top_k,

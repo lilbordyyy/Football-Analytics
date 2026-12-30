@@ -300,37 +300,72 @@ def summarize_match(
     events: list[dict[str, Any]], include_shootout: bool = False
 ) -> pd.DataFrame:
     """Build a per-team match summary from StatsBomb events."""
-    shots = extract_shots(events)
-    passes = extract_passes(events)
-    teams = sorted(set(shots["team"].tolist()) | set(passes["team"].tolist()))
-    shootout_events_exist = bool(shots["is_shootout"].any())
-    match_shots = shots if include_shootout else shots[~shots["is_shootout"]]
+    # [shots, goals, xg, passes, completed_passes, progressive_passes, shootout_goals]
+    stats: dict[str, list[Any]] = {}
+    shootout_events_exist = False
+
+    for ev in events:
+        ev_type_obj = ev.get("type")
+        if not ev_type_obj:
+            continue
+        ev_type = ev_type_obj.get("name")
+        if ev_type == "Pass":
+            loc = ev.get("location")
+            p = ev.get("pass") or {}
+            end_loc = p.get("end_location")
+            if not loc or len(loc) < 2 or not end_loc or len(end_loc) < 2:
+                continue
+            team = (ev.get("team") or {}).get("name", "Unknown")
+            rec = stats.get(team)
+            if rec is None:
+                rec = [0, 0, 0.0, 0, 0, 0, 0]
+                stats[team] = rec
+            rec[3] += 1
+            if "outcome" not in p:
+                rec[4] += 1
+                if _is_progressive(
+                    float(loc[0]), float(loc[1]), float(end_loc[0]), float(end_loc[1])
+                ):
+                    rec[5] += 1
+        elif ev_type == "Shot":
+            loc = ev.get("location")
+            if not loc or len(loc) < 2:
+                continue
+            team = (ev.get("team") or {}).get("name", "Unknown")
+            rec = stats.get(team)
+            if rec is None:
+                rec = [0, 0, 0.0, 0, 0, 0, 0]
+                stats[team] = rec
+            period_value = ev.get("period")
+            period = int(period_value) if period_value is not None else 1
+            is_shootout = period == 5
+            shot = ev.get("shot") or {}
+            is_goal = 1 if (shot.get("outcome") or {}).get("name", "Unknown") == "Goal" else 0
+            if is_shootout:
+                shootout_events_exist = True
+                rec[6] += is_goal
+            if include_shootout or not is_shootout:
+                rec[0] += 1
+                rec[1] += is_goal
+                rec[2] += float(shot.get("statsbomb_xg", 0.0))
+
     rows: list[dict[str, Any]] = []
-    for team in teams:
-        t_shots = match_shots[match_shots["team"] == team]
-        t_shootout_shots = shots[shots["team"] == team]
-        t_shootout_shots = t_shootout_shots[t_shootout_shots["is_shootout"]]
-        t_passes = passes[passes["team"] == team]
-        n_passes = int(len(t_passes))
-        completed_passes = int(t_passes["completed"].sum()) if n_passes else 0
-        pass_acc = (completed_passes / n_passes) if n_passes else 0.0
-        rows.append(
-            {
-                "team": team,
-                "shots": int(len(t_shots)),
-                "goals": int(t_shots["is_goal"].sum()) if not t_shots.empty else 0,
-                "statsbomb_xg": round(float(t_shots["statsbomb_xg"].sum()), 3)
-                if not t_shots.empty
-                else 0.0,
-                "passes": n_passes,
-                "pass_accuracy": round(pass_acc, 3),
-                "progressive_passes": int(t_passes["progressive"].sum()) if n_passes else 0,
-            }
-        )
+    for team in sorted(stats):
+        shots_n, goals_n, xg_sum, passes_n, comp_n, prog_n, so_goals = stats[team]
+        pass_acc = (comp_n / passes_n) if passes_n else 0.0
+        row: dict[str, Any] = {
+            "team": team,
+            "shots": shots_n,
+            "goals": goals_n,
+            "statsbomb_xg": round(xg_sum, 3) if shots_n else 0.0,
+            "passes": passes_n,
+            "pass_accuracy": round(pass_acc, 3),
+            "progressive_passes": prog_n,
+        }
         if shootout_events_exist:
-            rows[-1]["shootout_goals"] = (
-                int(t_shootout_shots["is_goal"].sum()) if not t_shootout_shots.empty else 0
-            )
+            row["shootout_goals"] = so_goals
+        rows.append(row)
+
     columns = [
         "team",
         "shots",

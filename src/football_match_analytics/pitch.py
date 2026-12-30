@@ -12,8 +12,6 @@ import pandas as pd
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.patches import Arc, FancyArrowPatch, Rectangle
-from sklearn.calibration import calibration_curve
-from sklearn.metrics import brier_score_loss
 
 BG_OUTER = "#0D1117"
 BG_PITCH = "#161B22"
@@ -192,6 +190,9 @@ def render_calibration_curve(
     model_label: str = "Model xG",
 ) -> Path:
     """Render a dark-mode reliability curve PNG comparing predicted xG vs StatsBomb xG."""
+    from sklearn.calibration import calibration_curve
+    from sklearn.metrics import brier_score_loss
+
     fig = Figure(figsize=(7.2, 5.8), dpi=160, facecolor=BG_OUTER)
     FigureCanvasAgg(fig)
     ax = fig.add_subplot(111)

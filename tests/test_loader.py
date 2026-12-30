@@ -196,3 +196,82 @@ def test_search_cached_matches_empty_cache(tmp_path: Path) -> None:
     df = search_cached_matches("Argentina", cache_dir=tmp_path)
     assert df.empty
     assert "match_id" in df.columns
+
+
+def test_search_cached_matches_incremental_sync_tracks_changes_and_deletions(
+    tmp_path: Path, monkeypatch
+) -> None:
+    matches_file = tmp_path / "matches" / "43" / "106.json"
+    matches_file.parent.mkdir(parents=True)
+    matches_file.write_text(json.dumps(_sample_matches_payload()), encoding="utf-8")
+
+    first = search_cached_matches("argentina", cache_dir=tmp_path)
+    assert len(first) == 1
+
+    # Unchanged files must not re-parse JSON on subsequent searches
+    monkeypatch.setattr(
+        "football_match_analytics.loader.load_events_from_file",
+        lambda _p: (_ for _ in ()).throw(AssertionError("should not re-read unchanged JSON")),
+    )
+    second = search_cached_matches("croatia", cache_dir=tmp_path)
+    assert len(second) == 1
+    assert int(second.iloc[0]["match_id"]) == 1002
+
+    # Deleting the cached file removes stale matches from the SQLite index
+    matches_file.unlink()
+    after_delete = search_cached_matches("argentina", cache_dir=tmp_path)
+    assert after_delete.empty
+
+
+def test_search_cached_matches_upgrades_legacy_index_and_detects_edits(tmp_path: Path) -> None:
+    import sqlite3
+
+    matches_file = tmp_path / "matches" / "43" / "106.json"
+    matches_file.parent.mkdir(parents=True)
+    matches_file.write_text(json.dumps(_sample_matches_payload()), encoding="utf-8")
+
+    # Simulate legacy cache_index.sqlite created before index_sources existed
+    db_path = tmp_path / INDEX_DB_FILENAME
+    conn = sqlite3.connect(db_path)
+    try:
+        with conn:
+            conn.execute(
+                """
+                CREATE TABLE matches (
+                    match_id INTEGER PRIMARY KEY,
+                    competition_id INTEGER,
+                    season_id INTEGER,
+                    competition TEXT NOT NULL,
+                    season TEXT NOT NULL,
+                    match_date TEXT NOT NULL,
+                    home_team TEXT NOT NULL,
+                    away_team TEXT NOT NULL,
+                    home_score INTEGER,
+                    away_score INTEGER
+                )
+                """
+            )
+    finally:
+        conn.close()
+
+    upgraded = search_cached_matches("argentina", cache_dir=tmp_path)
+    assert len(upgraded) == 1
+
+    # Updating the match file on disk triggers re-indexing
+    updated_payload = _sample_matches_payload()
+    updated_payload.append(
+        {
+            "match_id": 1003,
+            "match_date": "2022-12-14",
+            "competition": {"competition_id": 43, "competition_name": "FIFA World Cup"},
+            "season": {"season_id": 106, "season_name": "2022"},
+            "home_team": {"home_team_name": "France"},
+            "away_team": {"away_team_name": "Morocco"},
+            "home_score": 2,
+            "away_score": 0,
+        }
+    )
+    matches_file.write_text(json.dumps(updated_payload), encoding="utf-8")
+    refreshed = search_cached_matches("1003", cache_dir=tmp_path)
+    assert len(refreshed) == 1
+    assert int(refreshed.iloc[0]["match_id"]) == 1003
