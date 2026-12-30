@@ -4,7 +4,7 @@
 
 <p><strong>Explore StatsBomb Open Data matches, train a baseline xG model, and export dark-mode shot maps offline.</strong></p>
 
-[![CI](https://img.shields.io/github/actions/workflow/status/lilbordyyy/Football-Analytics/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0D1117&color=161B22)](https://github.com/lilbordyyy/Football-Analytics/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/lilbordyyy/Football-Analytics/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0D1117)](https://github.com/lilbordyyy/Football-Analytics/actions/workflows/ci.yml)
 ![Platform](https://img.shields.io/badge/Platform-Python%203.11%2B-161B22?style=flat-square&labelColor=0D1117)
 [![License](https://img.shields.io/badge/License-MIT-161B22?style=flat-square&labelColor=0D1117)](LICENSE)
 
