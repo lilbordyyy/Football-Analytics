@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
+import pandas as pd
+
 from football_match_analytics.events import (
     compute_freeze_frame_features,
     compute_shot_geometry,
@@ -43,6 +45,27 @@ def test_extract_shots_and_passes() -> None:
     assert len(passes) == 30
     assert "progressive" in passes.columns
     assert passes["completed"].dtype == bool
+    assert "recipient" in passes.columns
+
+
+def test_extract_pass_recipient_and_missing_recipient() -> None:
+    events = [
+        {
+            "type": {"name": "Pass"},
+            "location": [30, 40],
+            "pass": {"end_location": [40, 40], "recipient": {"name": "Receiver"}},
+        },
+        {
+            "type": {"name": "Pass"},
+            "location": [40, 40],
+            "pass": {"end_location": [50, 40], "recipient": None},
+        },
+    ]
+
+    passes = extract_passes(events)
+
+    assert passes["recipient"].iloc[0] == "Receiver"
+    assert pd.isna(passes["recipient"].iloc[1])
 
 
 def test_summarize_match() -> None:

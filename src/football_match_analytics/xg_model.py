@@ -51,9 +51,12 @@ def build_xg_pipeline(random_state: int = 42, model_type: str = "logreg") -> Pip
         )
         clf = LogisticRegression(max_iter=1000, random_state=random_state)
     else:
+        num_pipe = Pipeline(
+            steps=[("imputer", SimpleImputer(strategy="median", keep_empty_features=True))]
+        )
         preprocessor = ColumnTransformer(
             transformers=[
-                ("num", "passthrough", FEATURE_NUM),
+                ("num", num_pipe, FEATURE_NUM),
                 (
                     "cat",
                     OrdinalEncoder(

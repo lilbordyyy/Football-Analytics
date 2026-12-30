@@ -26,6 +26,22 @@ def test_cli_shot_map(tmp_path: Path, capsys) -> None:
     assert "Saved shot map" in capsys.readouterr().out
 
 
+def test_cli_xg_timeline(tmp_path: Path, capsys) -> None:
+    out_png = tmp_path / "timeline.png"
+    code = main(["xg-timeline", FIXTURE, "--out", str(out_png)])
+    assert code == 0
+    assert out_png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    assert "Saved xG timeline" in capsys.readouterr().out
+
+
+def test_cli_pass_network(tmp_path: Path, capsys) -> None:
+    out_png = tmp_path / "network.png"
+    code = main(["pass-network", FIXTURE, "--team", "Home FC", "--out", str(out_png)])
+    assert code == 0
+    assert out_png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    assert "Saved pass network" in capsys.readouterr().out
+
+
 def test_cli_train_xg(tmp_path: Path, capsys) -> None:
     model_path = tmp_path / "model.joblib"
     code = main(["train-xg", FIXTURE, "--out-model", str(model_path)])
