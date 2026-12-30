@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "football-match-analytics"
-version = "0.1.0"
+version = "1.0.0"
 description = "Offline-first football match & player analytics on StatsBomb Open Data."
 readme = "README.md"
 license = { text = "MIT" }
