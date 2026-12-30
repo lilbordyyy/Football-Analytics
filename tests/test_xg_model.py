@@ -113,3 +113,15 @@ def test_train_xg_handles_single_goal_match_and_small_test_size() -> None:
         train_xg_model(shots, test_size=0.0)
     with pytest.raises(ValueError, match="test_size"):
         train_xg_model(shots, test_size=1.0)
+
+
+def test_xg_models_handle_none_categorical_values() -> None:
+    shots = extract_shots(load_events_from_file(FIXTURE)).copy()
+    shots.loc[shots.index[0], "body_part"] = None
+    shots.loc[shots.index[1], "shot_type"] = None
+
+    for model_type in ("logreg", "hgb"):
+        model, _ = train_xg_model(shots, random_state=42, model_type=model_type)
+        preds = predict_xg(model, shots)
+        assert len(preds) == len(shots)
+        assert ((preds >= 0.0) & (preds <= 1.0)).all()

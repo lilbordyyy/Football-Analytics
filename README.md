@@ -29,6 +29,8 @@
 Install dependencies with [uv](https://docs.astral.sh/uv/):
 
 ```powershell
+git clone https://github.com/lilbordyyy/Football-Match-Analytics.git
+cd Football-Match-Analytics
 uv sync --extra dev
 uv run fma analyze tests/fixtures/sample_match_events.json
 uv run fma train-xg tests/fixtures/sample_match_events.json --model both --calibration-out outputs/calibration.png

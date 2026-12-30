@@ -339,3 +339,68 @@ def test_rank_similar_players_matches_sklearn_with_constant_and_zero_vectors() -
     same_ranked = rank_similar_players("Same1", identical, top_k=1)
     assert float(same_ranked.iloc[0]["similarity"]) == 0.0
     assert float(same_ranked.iloc[0]["distance"]) == 1.0
+
+
+def test_load_events_source_ignores_dotfiles(tmp_path: Path) -> None:
+    events_dir = tmp_path / "events"
+    events_dir.mkdir()
+    (events_dir / ".tmp_partial.json").write_text("[]", encoding="utf-8")
+    (events_dir / "1.json").write_text(
+        json.dumps([{"id": "ok", "type": {"name": "Shot"}}]), encoding="utf-8"
+    )
+    loaded = load_events_source(tmp_path)
+    assert len(loaded) == 1
+    assert loaded[0][0]["id"] == "ok"
+
+
+def test_rank_similar_players_identical_float_noise_is_zero() -> None:
+    # Mean of 0.3, 0.3, 0.3 in IEEE-754 float64 is != 0.3; constant columns must stay 0.0
+    vectors = pd.DataFrame(
+        [
+            {
+                "player": f"P{i}",
+                "team": "A",
+                "shots_per90": 0.3,
+                "xg_per90": 0.1,
+                "progressive_passes_per90": 0.7,
+                "pass_accuracy": 0.3,
+            }
+            for i in range(1, 4)
+        ]
+    )
+    ranked = rank_similar_players("P1", vectors, top_k=2)
+    assert (ranked["similarity"] == 0.0).all()
+    assert (ranked["distance"] == 1.0).all()
+
+
+def test_rank_similar_players_excludes_case_variant_target() -> None:
+    vectors = pd.DataFrame(
+        [
+            {
+                "player": "Alice",
+                "team": "A",
+                "shots_per90": 1.0,
+                "xg_per90": 0.1,
+                "progressive_passes_per90": 2.0,
+                "pass_accuracy": 0.8,
+            },
+            {
+                "player": "alice",
+                "team": "B",
+                "shots_per90": 1.0,
+                "xg_per90": 0.1,
+                "progressive_passes_per90": 2.0,
+                "pass_accuracy": 0.8,
+            },
+            {
+                "player": "Bob",
+                "team": "C",
+                "shots_per90": 3.0,
+                "xg_per90": 0.4,
+                "progressive_passes_per90": 1.0,
+                "pass_accuracy": 0.6,
+            },
+        ]
+    )
+    ranked = rank_similar_players("Alice", vectors, top_k=5)
+    assert ranked["player"].tolist() == ["Bob"]

@@ -82,8 +82,10 @@ def _prepare_features(shots_df: pd.DataFrame) -> pd.DataFrame:
     df = df[FEATURES].copy()
     for col in ("under_pressure", "first_time"):
         df[col] = df[col].isin([True, 1]).astype(int)
-    for col in FREEZE_FRAME_FEATURES:
+    for col in ("distance", "angle", *FREEZE_FRAME_FEATURES):
         df[col] = pd.to_numeric(df[col], errors="coerce")
+    for col in FEATURE_CAT:
+        df[col] = df[col].fillna("Unknown").astype(str)
     return df
 
 
@@ -190,5 +192,8 @@ def save_model(model: Pipeline, path: Path | str) -> Path:
 
 
 def load_model(path: Path | str) -> Pipeline:
-    """Load a previously saved xG pipeline."""
+    """Load a previously saved xG pipeline.
+
+    Only load trusted local `.joblib` files; joblib deserialization can execute code.
+    """
     return joblib.load(Path(path))

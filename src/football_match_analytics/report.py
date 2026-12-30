@@ -29,8 +29,14 @@ def _png_data_uri(path: Path) -> str:
 
 
 def _summary_cards(summary: pd.DataFrame) -> str:
+    has_shootout = "shootout_goals" in summary.columns
     cards: list[str] = []
     for _, row in summary.iterrows():
+        shootout_html = (
+            f"<div><dt>Shootout goals</dt><dd>{int(row['shootout_goals'])}</dd></div>"
+            if has_shootout
+            else ""
+        )
         cards.append(
             "<article class='team-card'>"
             f"<h3>{escape(str(row['team']))}</h3>"
@@ -40,6 +46,7 @@ def _summary_cards(summary: pd.DataFrame) -> str:
             f"<div><dt>xG</dt><dd>{float(row['statsbomb_xg']):.2f}</dd></div>"
             f"<div><dt>Pass accuracy</dt><dd>{float(row['pass_accuracy']):.1%}</dd></div>"
             f"<div><dt>Progressive passes</dt><dd>{int(row['progressive_passes'])}</dd></div>"
+            f"{shootout_html}"
             "</dl></article>"
         )
     return "".join(cards)

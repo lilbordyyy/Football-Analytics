@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -44,6 +45,23 @@ def _write_json_atomic(path: Path, data: list[dict[str, Any]]) -> None:
         raise
 
 
+def _validate_relative_path(relative_path: str) -> str:
+    """Validate relative_path as a strict relative POSIX path."""
+    if not relative_path or any(ch.isspace() for ch in relative_path):
+        raise ValueError(f"Invalid relative path: {relative_path!r}")
+    if "\\" in relative_path or "?" in relative_path or "#" in relative_path:
+        raise ValueError(f"Invalid relative path: {relative_path!r}")
+    if ":" in relative_path or re.match(r"^[A-Za-z]:", relative_path):
+        raise ValueError(f"Invalid relative path: {relative_path!r}")
+    posix = PurePosixPath(relative_path)
+    if posix.is_absolute() or ".." in posix.parts or not posix.parts:
+        raise ValueError(f"Invalid relative path: {relative_path!r}")
+    rel = posix.as_posix()
+    if rel in ("", "."):
+        raise ValueError(f"Invalid relative path: {relative_path!r}")
+    return rel
+
+
 def fetch_json_cached(
     relative_path: str,
     cache_dir: Path | str = Path("data/raw"),
@@ -51,8 +69,11 @@ def fetch_json_cached(
     timeout: int = 20,
 ) -> list[dict[str, Any]]:
     """Fetch a StatsBomb Open Data JSON file and cache it locally."""
-    rel = relative_path.lstrip("/")
-    target = Path(cache_dir) / rel
+    rel = _validate_relative_path(relative_path)
+    base = Path(cache_dir).resolve()
+    target = (base / rel).resolve()
+    if not target.is_relative_to(base):
+        raise ValueError(f"Cache path escapes cache_dir: {relative_path!r}")
     if target.is_file() and not force:
         return load_events_from_file(target)
 
@@ -219,7 +240,11 @@ def _scan_match_files(base: Path) -> dict[str, tuple[Path, int, int, int]]:
             comp_name = comp_entry.name
             with os.scandir(comp_entry.path) as season_it:
                 for season_entry in season_it:
-                    if not season_entry.name.endswith(".json") or not season_entry.is_file():
+                    if (
+                        season_entry.name.startswith(".")
+                        or not season_entry.name.endswith(".json")
+                        or not season_entry.is_file()
+                    ):
                         continue
                     st = season_entry.stat()
                     rel_key = f"{comp_name}/{season_entry.name}"
@@ -254,14 +279,19 @@ def _sync_cache_index_conn(conn: sqlite3.Connection, base: Path) -> None:
             return
 
     removed = set(recorded) - set(disk_files) if recorded is not None else set()
-    if removed:
+    changed = (
+        any(
+            rel_key in recorded and recorded[rel_key] != (mt, sz, ino)
+            for rel_key, (_, mt, sz, ino) in disk_files.items()
+        )
+        if recorded is not None
+        else False
+    )
+    full_rebuild = (recorded is None) or bool(removed) or changed
+    if full_rebuild:
         keys_to_load = sorted(disk_files)
     else:
-        keys_to_load = sorted(
-            rel_key
-            for rel_key, (_, mt, sz, ino) in disk_files.items()
-            if recorded is None or recorded.get(rel_key) != (mt, sz, ino)
-        )
+        keys_to_load = sorted(rel_key for rel_key in disk_files if rel_key not in recorded)
 
     rows_to_upsert: list[tuple[Any, ...]] = []
     source_rows: list[tuple[str, int, int, int]] = []
@@ -275,7 +305,7 @@ def _sync_cache_index_conn(conn: sqlite3.Connection, base: Path) -> None:
 
     with conn:
         _ensure_index_schema(conn)
-        if removed:
+        if full_rebuild:
             conn.execute("DELETE FROM matches")
             conn.execute("DELETE FROM index_sources")
         if rows_to_upsert:
@@ -324,7 +354,9 @@ def fetch_competition_events(
 
     base = Path(cache_dir)
     matches = fetch_matches(competition_id, season_id, cache_dir=base, force=force)
-    match_ids = [int(m["match_id"]) for m in matches if m.get("match_id") is not None]
+    match_ids = list(
+        dict.fromkeys(int(m["match_id"]) for m in matches if m.get("match_id") is not None)
+    )
 
     to_fetch: list[int] = []
     skipped = 0
@@ -342,9 +374,15 @@ def fetch_competition_events(
             futures = {
                 pool.submit(fetch_match_events, mid, base, force): mid for mid in to_fetch
             }
-            for fut in as_completed(futures):
-                fut.result()
-                fetched += 1
+            try:
+                for fut in as_completed(futures):
+                    fut.result()
+                    fetched += 1
+            except BaseException:
+                for pending in futures:
+                    if not pending.done():
+                        pending.cancel()
+                raise
 
     index_path = _index_db_path(base)
     return {
@@ -364,6 +402,8 @@ def search_cached_matches(
     limit: int | None = None,
 ) -> pd.DataFrame:
     """Search cached StatsBomb matches by team, competition, season, or match_id."""
+    if limit is not None and limit < 1:
+        raise ValueError("limit must be >= 1")
     import pandas as pd
 
     columns = [

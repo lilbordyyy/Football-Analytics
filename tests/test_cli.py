@@ -266,3 +266,39 @@ def test_cli_import_is_lazy_without_heavy_dependencies() -> None:
     )
     proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert proc.returncode == 0, proc.stderr
+
+
+def test_cli_rejects_non_positive_numeric_flags(tmp_path: Path, capsys) -> None:
+    cases = [
+        ["search", "Argentina", "--cache-dir", str(tmp_path), "--limit", "0"],
+        [
+            "pass-network",
+            FIXTURE,
+            "--team",
+            "Home FC",
+            "--out",
+            str(tmp_path / "pn.png"),
+            "--min-passes",
+            "0",
+        ],
+        ["xt", FIXTURE, "--top", "0"],
+        ["similar", "Player 1-1", FIXTURE, "--top", "0"],
+        [
+            "fetch-competition",
+            "--competition-id",
+            "43",
+            "--season-id",
+            "106",
+            "--cache-dir",
+            str(tmp_path),
+            "--max-workers",
+            "0",
+        ],
+    ]
+    for argv in cases:
+        code = main(argv)
+        captured = capsys.readouterr()
+        assert code == 1, f"Expected exit 1 for {argv}"
+        assert "Traceback" not in captured.out
+        assert "Traceback" not in captured.err
+        assert ">= 1" in captured.out

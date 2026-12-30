@@ -39,3 +39,23 @@ def test_cli_report_and_similar(tmp_path: Path, capsys) -> None:
     output = capsys.readouterr().out
     assert "rank" in output
     assert "distance" in output
+
+
+def test_generate_match_report_renders_shootout_goals(tmp_path: Path) -> None:
+    events = [
+        *load_events_from_file(FIXTURE),
+        {
+            "id": "so-1",
+            "period": 5,
+            "minute": 120,
+            "type": {"name": "Shot"},
+            "team": {"name": "Home FC"},
+            "player": {"name": "Player 1-1"},
+            "location": [108.0, 40.0],
+            "shot": {"outcome": {"name": "Goal"}, "statsbomb_xg": 0.78},
+        },
+    ]
+    out = tmp_path / "shootout.html"
+    generate_match_report(events, out)
+    html = out.read_text(encoding="utf-8")
+    assert "Shootout goals" in html

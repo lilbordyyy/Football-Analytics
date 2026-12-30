@@ -105,7 +105,7 @@ def render_shot_map(
     """Render an attacking-half dark-mode shot map PNG atomically."""
     display_shots = shots_df
     if not include_shootout and "is_shootout" in shots_df.columns:
-        display_shots = shots_df.loc[~shots_df["is_shootout"].fillna(False)]
+        display_shots = shots_df.loc[~shots_df["is_shootout"].eq(True)]
 
     fig = Figure(figsize=(8.6, 5.8), dpi=160, facecolor=BG_OUTER)
     FigureCanvasAgg(fig)
@@ -113,21 +113,28 @@ def render_shot_map(
     _draw_attacking_half(ax)
 
     n_shots = int(len(display_shots))
-    n_goals = int(display_shots["is_goal"].sum()) if n_shots else 0
+    is_goal_all = (
+        display_shots["is_goal"].fillna(0).astype(bool)
+        if (n_shots and "is_goal" in display_shots.columns)
+        else pd.Series(False, index=display_shots.index, dtype=bool)
+    )
+    n_goals = int(is_goal_all.sum()) if n_shots else 0
     total_xg = (
-        float(display_shots[xg_col].sum())
+        float(pd.to_numeric(display_shots[xg_col], errors="coerce").fillna(0.0).sum())
         if (n_shots and xg_col in display_shots.columns)
         else 0.0
     )
 
     if n_shots:
         xg_vals = (
-            display_shots[xg_col].fillna(0.05).clip(lower=0.02, upper=1.0)
+            pd.to_numeric(display_shots[xg_col], errors="coerce")
+            .fillna(0.05)
+            .clip(lower=0.02, upper=1.0)
             if xg_col in display_shots.columns
             else pd.Series([0.08] * n_shots, index=display_shots.index)
         )
         sizes = 40.0 + xg_vals * 420.0
-        is_goal = display_shots["is_goal"].astype(bool)
+        is_goal = is_goal_all
 
         misses = display_shots[~is_goal]
         if not misses.empty:
@@ -302,7 +309,21 @@ def render_xg_timeline(
         shots["_goal"] = (
             shots["is_goal"].fillna(False).astype(bool) if "is_goal" in shots else False
         )
-        shots = shots.sort_values("_minute", kind="stable")
+        if "period" in shots.columns:
+            shots["_period"] = pd.to_numeric(shots["period"], errors="coerce").fillna(1).astype(int)
+            shots = shots.sort_values(["_period", "_minute"], kind="stable")
+            prev_end = 0.0
+            adjusted_parts: list[pd.Series] = []
+            for _, p_group in shots.groupby("_period", sort=True):
+                mins = p_group["_minute"].astype(float)
+                p_min = float(mins.min())
+                shift = max(0.0, prev_end - p_min)
+                adj = mins + shift
+                adjusted_parts.append(adj)
+                prev_end = float(adj.max())
+            shots["_minute"] = pd.concat(adjusted_parts).reindex(shots.index)
+        else:
+            shots = shots.sort_values("_minute", kind="stable")
         for index, (team, team_shots) in enumerate(shots.groupby("_team", sort=False)):
             color = TEAM_COLORS[index % len(TEAM_COLORS)]
             team_shots = team_shots.copy()
@@ -366,6 +387,8 @@ def render_pass_network(
     min_passes: int = 2,
 ) -> Path:
     """Render a team's completed-pass network on a full dark-mode pitch."""
+    if min_passes < 1:
+        raise ValueError("min_passes must be >= 1")
     fig = Figure(figsize=(10, 7), dpi=160, facecolor=BG_OUTER)
     FigureCanvasAgg(fig)
     ax = fig.add_subplot(111)
@@ -414,14 +437,14 @@ def render_pass_network(
                         connectionstyle="arc3,rad=0.08",
                         color=SHOT_COLOR,
                         alpha=0.55,
-                        linewidth=0.8 + float(count) * 0.7,
+                        linewidth=min(6.0, 0.8 + float(count) * 0.45),
                         zorder=2,
                     )
                 )
         ax.scatter(
             positions["x"],
             positions["y"],
-            s=positions["passes"] * 90,
+            s=np.clip(80.0 + np.sqrt(positions["passes"]) * 55.0, 80.0, 650.0),
             color=GOAL_COLOR,
             edgecolors=TEXT_PRIMARY,
             linewidths=0.8,

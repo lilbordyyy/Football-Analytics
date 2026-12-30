@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from football_match_analytics.events import PITCH_LENGTH, PITCH_WIDTH
+from football_match_analytics.events import PITCH_LENGTH, PITCH_WIDTH, _parse_xy
 
 XT_N_X = 12
 XT_N_Y = 8
@@ -68,6 +68,8 @@ def train_xt_grid(
         raise ValueError("Grid dimensions n_x and n_y must be positive.")
     if max_iter < 1:
         raise ValueError("max_iter must be at least 1.")
+    if tol <= 0.0:
+        raise ValueError("tol must be positive.")
 
     n_cells = n_y * n_x
     shot_counts_l = [0.0] * n_cells
@@ -81,61 +83,61 @@ def train_xt_grid(
 
     for ev in events:
         ev_type_obj = ev.get("type")
-        if not ev_type_obj:
+        if not isinstance(ev_type_obj, dict):
             continue
         ev_type = ev_type_obj.get("name")
         if ev_type == "Pass":
-            loc = ev.get("location")
+            xy = _parse_xy(ev.get("location"))
             p = ev.get("pass") or {}
-            end_loc = p.get("end_location")
-            if not loc or len(loc) < 2 or not end_loc or len(end_loc) < 2:
+            end_xy = _parse_xy(p.get("end_location"))
+            if xy is None or end_xy is None:
                 continue
-            sx = floor((float(loc[0]) / PITCH_LENGTH) * n_x)
+            sx = floor((xy[0] / PITCH_LENGTH) * n_x)
             if sx < 0:
                 sx = 0
             elif sx > max_x:
                 sx = max_x
-            sy = floor((float(loc[1]) / PITCH_WIDTH) * n_y)
+            sy = floor((xy[1] / PITCH_WIDTH) * n_y)
             if sy < 0:
                 sy = 0
             elif sy > max_y:
                 sy = max_y
             s_cell = sy * n_x + sx
             move_counts_l[s_cell] += 1.0
-            if "outcome" not in p:
-                ex = floor((float(end_loc[0]) / PITCH_LENGTH) * n_x)
+            if p.get("outcome") is None:
+                ex = floor((end_xy[0] / PITCH_LENGTH) * n_x)
                 if ex < 0:
                     ex = 0
                 elif ex > max_x:
                     ex = max_x
-                ey = floor((float(end_loc[1]) / PITCH_WIDTH) * n_y)
+                ey = floor((end_xy[1] / PITCH_WIDTH) * n_y)
                 if ey < 0:
                     ey = 0
                 elif ey > max_y:
                     ey = max_y
                 trans_counts_l[s_cell * n_cells + (ey * n_x + ex)] += 1.0
         elif ev_type == "Carry":
-            loc = ev.get("location")
+            xy = _parse_xy(ev.get("location"))
             carry = ev.get("carry") or {}
-            end_loc = carry.get("end_location")
-            if not loc or len(loc) < 2 or not end_loc or len(end_loc) < 2:
+            end_xy = _parse_xy(carry.get("end_location"))
+            if xy is None or end_xy is None:
                 continue
-            sx = floor((float(loc[0]) / PITCH_LENGTH) * n_x)
+            sx = floor((xy[0] / PITCH_LENGTH) * n_x)
             if sx < 0:
                 sx = 0
             elif sx > max_x:
                 sx = max_x
-            sy = floor((float(loc[1]) / PITCH_WIDTH) * n_y)
+            sy = floor((xy[1] / PITCH_WIDTH) * n_y)
             if sy < 0:
                 sy = 0
             elif sy > max_y:
                 sy = max_y
-            ex = floor((float(end_loc[0]) / PITCH_LENGTH) * n_x)
+            ex = floor((end_xy[0] / PITCH_LENGTH) * n_x)
             if ex < 0:
                 ex = 0
             elif ex > max_x:
                 ex = max_x
-            ey = floor((float(end_loc[1]) / PITCH_WIDTH) * n_y)
+            ey = floor((end_xy[1] / PITCH_WIDTH) * n_y)
             if ey < 0:
                 ey = 0
             elif ey > max_y:
@@ -144,19 +146,19 @@ def train_xt_grid(
             move_counts_l[s_cell] += 1.0
             trans_counts_l[s_cell * n_cells + (ey * n_x + ex)] += 1.0
         elif ev_type == "Shot":
-            loc = ev.get("location")
-            if not loc or len(loc) < 2:
+            xy = _parse_xy(ev.get("location"))
+            if xy is None:
                 continue
             period_value = ev.get("period")
             period = int(period_value) if period_value is not None else 1
             if period == 5:
                 continue
-            sx = floor((float(loc[0]) / PITCH_LENGTH) * n_x)
+            sx = floor((xy[0] / PITCH_LENGTH) * n_x)
             if sx < 0:
                 sx = 0
             elif sx > max_x:
                 sx = max_x
-            sy = floor((float(loc[1]) / PITCH_WIDTH) * n_y)
+            sy = floor((xy[1] / PITCH_WIDTH) * n_y)
             if sy < 0:
                 sy = 0
             elif sy > max_y:
@@ -262,7 +264,7 @@ def score_xt(df: pd.DataFrame, xt_grid: np.ndarray) -> pd.DataFrame:
     )
     xt_added = grid[e_iy, e_ix] - grid[s_iy, s_ix]
     if "completed" in scored.columns:
-        completed = scored["completed"].fillna(True).to_numpy(dtype=bool)
+        completed = scored["completed"].ne(False).to_numpy(dtype=bool)
         xt_added = np.where(completed, xt_added, 0.0)
     scored["xt_added"] = xt_added
     return scored
@@ -277,7 +279,7 @@ def summarize_xt_contributors(actions_df: pd.DataFrame, top_n: int = 10) -> pd.D
 
     df = actions_df
     if "completed" in df.columns:
-        df = df.loc[df["completed"].fillna(True).astype(bool)]
+        df = df.loc[df["completed"].ne(False)]
     if df.empty:
         return pd.DataFrame(columns=XT_CONTRIBUTOR_COLUMNS)
 

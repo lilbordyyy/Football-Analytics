@@ -183,3 +183,114 @@ def test_render_calibration_curve_handles_empty_and_single_class(tmp_path: Path)
     render_calibration_curve([0, 0, 0], [0.1, 0.2, 0.3], single_out)
     assert single_out.is_file()
     assert single_out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_render_xg_timeline_monotonic_across_period_stoppage(monkeypatch, tmp_path: Path) -> None:
+    captured = {}
+
+    def capture_figure(fig, output_path):
+        captured["figure"] = fig
+        return Path(output_path)
+
+    monkeypatch.setattr(pitch, "_save_figure_atomic", capture_figure)
+    shots = pd.DataFrame(
+        [
+            {
+                "period": 2,
+                "minute": 45,
+                "second": 0,
+                "team": "Home FC",
+                "statsbomb_xg": 0.2,
+                "is_goal": 0,
+            },
+            {
+                "period": 1,
+                "minute": 46,
+                "second": 0,
+                "team": "Home FC",
+                "statsbomb_xg": 0.3,
+                "is_goal": 0,
+            },
+        ]
+    )
+    render_xg_timeline(shots, tmp_path / "ignored.png")
+    xs = list(captured["figure"].axes[0].lines[0].get_xdata())
+    assert all(b >= a for a, b in zip(xs, xs[1:], strict=False))
+
+
+def test_render_shot_map_nullable_object_shootout_and_nan_goal(tmp_path: Path) -> None:
+    shots = pd.DataFrame(
+        [
+            {
+                "x": 108.0,
+                "y": 40.0,
+                "statsbomb_xg": "0.3",
+                "is_goal": 1.0,
+                "is_shootout": None,
+            },
+            {
+                "x": 104.0,
+                "y": 35.0,
+                "statsbomb_xg": None,
+                "is_goal": float("nan"),
+                "is_shootout": False,
+            },
+            {
+                "x": 108.0,
+                "y": 40.0,
+                "statsbomb_xg": 0.78,
+                "is_goal": 1.0,
+                "is_shootout": True,
+            },
+        ]
+    )
+    shots["is_shootout"] = shots["is_shootout"].astype("object")
+    out = tmp_path / "nullable_shots.png"
+    render_shot_map(shots, out)
+    assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
+def test_render_pass_network_validates_min_passes_and_caps_sizes(
+    monkeypatch, tmp_path: Path
+) -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="min_passes must be >= 1"):
+        render_pass_network(pd.DataFrame(), tmp_path / "x.png", team="Home FC", min_passes=0)
+
+    captured = {}
+
+    def capture_figure(fig, output_path):
+        captured["figure"] = fig
+        return Path(output_path)
+
+    monkeypatch.setattr(pitch, "_save_figure_atomic", capture_figure)
+    passes = pd.DataFrame(
+        [
+            {
+                "team": "Home FC",
+                "completed": True,
+                "player": "A",
+                "recipient": "B",
+                "x": 40.0,
+                "y": 40.0,
+            }
+            for _ in range(100)
+        ]
+        + [
+            {
+                "team": "Home FC",
+                "completed": True,
+                "player": "B",
+                "recipient": "A",
+                "x": 80.0,
+                "y": 40.0,
+            }
+        ]
+    )
+    render_pass_network(passes, tmp_path / "ignored.png", team="Home FC", min_passes=1)
+    ax = captured["figure"].axes[0]
+    node_sizes = ax.collections[0].get_sizes()
+    assert max(node_sizes) <= 650.0
+    arrows = [p for p in ax.patches if p.__class__.__name__ == "FancyArrowPatch"]
+    assert max(a.get_linewidth() for a in arrows) <= 6.0

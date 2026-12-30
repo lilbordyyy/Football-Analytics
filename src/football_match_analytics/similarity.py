@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -10,7 +9,15 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from football_match_analytics.events import _is_progressive, extract_passes, extract_shots
+from football_match_analytics.events import (
+    _is_progressive,
+    _parse_xy,
+    _safe_float,
+    _safe_int,
+    _safe_name,
+    extract_passes,
+    extract_shots,
+)
 from football_match_analytics.loader import load_events_from_file
 
 _DEFAULT_EXTRACT_SHOTS = extract_shots
@@ -35,7 +42,11 @@ def load_events_source(source: str | Path | None = None) -> list[list[dict[str, 
     if path.is_dir():
         events_dir = path / "events"
         search_root = events_dir if events_dir.is_dir() else path
-        files = sorted(search_root.rglob("*.json"))
+        files = sorted(
+            event_file
+            for event_file in search_root.rglob("*.json")
+            if not event_file.name.startswith(".")
+        )
         if not files:
             raise ValueError(f"No event JSON files found in {path}")
         return [load_events_from_file(event_file) for event_file in files]
@@ -133,8 +144,8 @@ def _accumulate_match_fast(
     pass_team_counts: dict[str, Counter[str]] = {}
 
     for ev in match_events:
-        period_raw = ev.get("period", 1)
-        is_non_shootout = period_raw != 5
+        period = _safe_int(ev.get("period"), 1)
+        is_non_shootout = period != 5
         if is_non_shootout:
             minute_val = ev.get("minute")
             if minute_val is not None:
@@ -143,26 +154,23 @@ def _accumulate_match_fast(
                     max_minute = m_int
 
         ev_type_obj = ev.get("type")
-        if not ev_type_obj:
+        if not isinstance(ev_type_obj, dict):
             continue
         ev_type = ev_type_obj.get("name")
 
         if ev_type == "Pass":
-            loc = ev.get("location")
+            xy = _parse_xy(ev.get("location"))
             p = ev.get("pass") or {}
-            end_loc = p.get("end_location")
-            if not loc or len(loc) < 2 or not end_loc or len(end_loc) < 2:
+            end_xy = _parse_xy(p.get("end_location"))
+            if xy is None or end_xy is None:
                 continue
-            name = str((ev.get("player") or {}).get("name", "Unknown"))
-            team = str((ev.get("team") or {}).get("name", "Unknown"))
+            name = _safe_name(ev.get("player"), "Unknown")
+            team = _safe_name(ev.get("team"), "Unknown")
             active_players.add(name)
-            completed = "outcome" not in p
+            completed = p.get("outcome") is None
             prog = (
                 1
-                if completed
-                and _is_progressive(
-                    float(loc[0]), float(loc[1]), float(end_loc[0]), float(end_loc[1])
-                )
+                if completed and _is_progressive(xy[0], xy[1], end_xy[0], end_xy[1])
                 else 0
             )
             ps = pass_stats.get(name)
@@ -179,21 +187,16 @@ def _accumulate_match_fast(
             else:
                 ptc[team] += 1
         elif ev_type == "Shot":
-            loc = ev.get("location")
-            if not loc or len(loc) < 2:
+            xy = _parse_xy(ev.get("location"))
+            if xy is None:
                 continue
-            period_value = ev.get("period")
-            period = int(period_value) if period_value is not None else 1
             if period == 5:
                 continue
             shot = ev.get("shot") or {}
-            name = str((ev.get("player") or {}).get("name", "Unknown"))
-            team = str((ev.get("team") or {}).get("name", "Unknown"))
+            name = _safe_name(ev.get("player"), "Unknown")
+            team = _safe_name(ev.get("team"), "Unknown")
             active_players.add(name)
-            xg_raw = shot.get("statsbomb_xg", 0.0)
-            xg_val = float(xg_raw) if xg_raw is not None else 0.0
-            if math.isnan(xg_val):
-                xg_val = 0.0
+            xg_val = _safe_float(shot.get("statsbomb_xg"), 0.0)
             ss = shot_stats.get(name)
             if ss is None:
                 shot_stats[name] = [1, xg_val]
@@ -404,7 +407,7 @@ def rank_similar_players(
         return pd.DataFrame(columns=cols)
 
     target_pos = int(np.flatnonzero(match_mask)[0])
-    target_name = str(vectors.iloc[target_pos]["player"])
+    target_name_cf = str(vectors.iloc[target_pos]["player"]).casefold()
     features = vectors[available].apply(pd.to_numeric, errors="coerce").fillna(0.0)
     matrix = features.to_numpy(dtype=np.float64)
     if len(matrix) > 1:
@@ -412,7 +415,7 @@ def rank_similar_players(
         std = np.sqrt(np.var(matrix, axis=0))
         scale_thresh = 10.0 * np.finfo(np.float64).eps * np.maximum(np.abs(mean), 1.0)
         scale = np.where(std <= scale_thresh, 1.0, std)
-        standardized = (matrix - mean) / scale
+        standardized = np.where(std <= scale_thresh, 0.0, (matrix - mean) / scale)
     else:
         standardized = matrix
 
@@ -429,11 +432,15 @@ def rank_similar_players(
             out=np.zeros(len(standardized), dtype=np.float64),
             where=denom > 0.0,
         )
+        similarities = np.clip(similarities, -1.0, 1.0)
 
     ranked = vectors.copy()
     ranked["similarity"] = similarities
     ranked["distance"] = 1.0 - ranked["similarity"]
-    ranked = ranked.loc[ranked["player"].astype(str) != target_name]
+    keep_mask = (np.arange(len(ranked)) != target_pos) & (
+        ranked["player"].astype(str).str.casefold() != target_name_cf
+    )
+    ranked = ranked.loc[keep_mask]
     ranked = (
         ranked.sort_values(
             ["distance", "player"],

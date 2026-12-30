@@ -275,3 +275,109 @@ def test_search_cached_matches_upgrades_legacy_index_and_detects_edits(tmp_path:
     refreshed = search_cached_matches("1003", cache_dir=tmp_path)
     assert len(refreshed) == 1
     assert int(refreshed.iloc[0]["match_id"]) == 1003
+
+
+@pytest.mark.parametrize(
+    "bad_rel",
+    [
+        "",
+        "../secret.json",
+        "events/../../secret.json",
+        "events\\123.json",
+        "C:/Windows/System32/config",
+        "events/123.json?foo=1",
+        "events/123.json#frag",
+        "events/123 .json",
+        "/events/123.json",
+    ],
+)
+def test_fetch_json_cached_rejects_invalid_relative_paths(tmp_path: Path, bad_rel: str) -> None:
+    with patch("football_match_analytics.loader.urllib.request.urlopen") as mock_open:
+        with pytest.raises(ValueError, match="Invalid relative path"):
+            fetch_json_cached(bad_rel, cache_dir=tmp_path)
+    mock_open.assert_not_called()
+
+
+def test_scan_match_files_ignores_dotfiles(tmp_path: Path) -> None:
+    matches_dir = tmp_path / "matches" / "43"
+    matches_dir.mkdir(parents=True)
+    (matches_dir / ".tmp_partial.json").write_text("[]", encoding="utf-8")
+    (matches_dir / "106.json").write_text(json.dumps(_sample_matches_payload()), encoding="utf-8")
+
+    df = search_cached_matches("", cache_dir=tmp_path)
+    assert len(df) == 2
+
+
+def test_sync_purges_stale_rows_on_edit_and_legacy_upgrade(tmp_path: Path) -> None:
+    import sqlite3
+
+    matches_file = tmp_path / "matches" / "43" / "106.json"
+    matches_file.parent.mkdir(parents=True)
+    matches_file.write_text(json.dumps(_sample_matches_payload()), encoding="utf-8")
+
+    # Initial index has 1001 and 1002
+    assert len(search_cached_matches("", cache_dir=tmp_path)) == 2
+
+    # Rewrite file removing match 1002 -> stale row must be purged
+    matches_file.write_text(json.dumps([_sample_matches_payload()[0]]), encoding="utf-8")
+    after_edit = search_cached_matches("", cache_dir=tmp_path)
+    assert list(after_edit["match_id"]) == [1001]
+
+    # Legacy DB with stale row 9999 and no index_sources table
+    db_path = tmp_path / INDEX_DB_FILENAME
+    conn = sqlite3.connect(db_path)
+    try:
+        with conn:
+            conn.execute("DROP TABLE index_sources")
+            conn.execute(
+                """
+                INSERT INTO matches (
+                    match_id, competition_id, season_id, competition, season,
+                    match_date, home_team, away_team, home_score, away_score
+                ) VALUES (9999, 1, 1, 'Old', '2000', '2000-01-01', 'X', 'Y', 0, 0)
+                """
+            )
+    finally:
+        conn.close()
+
+    after_upgrade = search_cached_matches("", cache_dir=tmp_path)
+    assert list(after_upgrade["match_id"]) == [1001]
+
+
+def test_fetch_competition_events_deduplicates_match_ids(tmp_path: Path) -> None:
+    dup_matches = [_sample_matches_payload()[0], _sample_matches_payload()[0]]
+    requested: list[str] = []
+
+    class _FakeResp:
+        def __init__(self, body: list[dict]) -> None:
+            self._body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self) -> bytes:
+            return json.dumps(self._body).encode("utf-8")
+
+    def fake_urlopen(req, timeout=20):
+        requested.append(req.full_url)
+        if req.full_url.endswith("matches/43/106.json"):
+            return _FakeResp(dup_matches)
+        if req.full_url.endswith("events/1001.json"):
+            return _FakeResp([{"id": "e1"}])
+        raise AssertionError(f"Unexpected URL: {req.full_url}")
+
+    with patch("football_match_analytics.loader.urllib.request.urlopen", side_effect=fake_urlopen):
+        summary = fetch_competition_events(43, 106, cache_dir=tmp_path, max_workers=2)
+
+    assert summary["total_matches"] == 1
+    assert summary["fetched"] == 1
+    assert sum(1 for u in requested if u.endswith("events/1001.json")) == 1
+
+
+@pytest.mark.parametrize("bad_limit", [0, -1])
+def test_search_cached_matches_rejects_non_positive_limit(tmp_path: Path, bad_limit: int) -> None:
+    with pytest.raises(ValueError, match="limit must be >= 1"):
+        search_cached_matches("Argentina", cache_dir=tmp_path, limit=bad_limit)

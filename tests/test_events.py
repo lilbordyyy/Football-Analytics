@@ -200,3 +200,79 @@ def test_extract_carries_handles_valid_and_empty() -> None:
     assert math.isclose(carries.loc[0, "length"], 22.0, abs_tol=1e-6)
     assert bool(carries.loc[0, "progressive"]) is True
     assert bool(carries.loc[1, "progressive"]) is False
+
+
+def test_extract_passes_explicit_null_outcome_is_completed() -> None:
+    events = [
+        {
+            "id": "p-null",
+            "minute": None,
+            "type": {"name": "Pass"},
+            "team": {"name": "Home FC"},
+            "player": {"name": "Midfielder"},
+            "location": [40.0, 40.0],
+            "pass": {"end_location": [60.0, 40.0], "outcome": None},
+        }
+    ]
+    passes = extract_passes(events)
+    assert len(passes) == 1
+    assert bool(passes.loc[0, "completed"]) is True
+    assert int(passes.loc[0, "minute"]) == 0
+
+    summary = summarize_match(events)
+    assert float(summary.loc[0, "pass_accuracy"]) == 1.0
+
+
+def test_extract_events_handle_explicit_null_nested_fields() -> None:
+    events = [
+        {"type": None, "location": [100.0, 40.0]},
+        {
+            "id": "s-nulls",
+            "minute": None,
+            "second": None,
+            "period": None,
+            "type": {"name": "Shot"},
+            "team": None,
+            "player": {"name": None},
+            "location": [108.0, 40.0],
+            "shot": {
+                "outcome": None,
+                "body_part": {"name": None},
+                "type": None,
+                "statsbomb_xg": None,
+            },
+        },
+        {
+            "id": "s-nan",
+            "type": {"name": "Shot"},
+            "location": [float("nan"), 40.0],
+            "shot": {"outcome": {"name": "Goal"}},
+        },
+        {
+            "id": "p-inf",
+            "type": {"name": "Pass"},
+            "location": [40.0, 40.0],
+            "pass": {"end_location": [float("inf"), 40.0]},
+        },
+        {
+            "id": "c-none",
+            "type": {"name": "Carry"},
+            "location": [40.0, None],
+            "carry": {"end_location": [50.0, 40.0]},
+        },
+    ]
+    shots = extract_shots(events)
+    assert len(shots) == 1
+    row = shots.iloc[0]
+    assert row["team"] == "Unknown"
+    assert row["player"] == "Unknown"
+    assert row["outcome"] == "Unknown"
+    assert row["body_part"] == "Unknown"
+    assert row["shot_type"] == "Open Play"
+    assert row["minute"] == 0
+    assert row["second"] == 0
+    assert row["statsbomb_xg"] == 0.0
+    assert "None" not in row.values
+
+    assert extract_passes(events).empty
+    assert extract_carries(events).empty

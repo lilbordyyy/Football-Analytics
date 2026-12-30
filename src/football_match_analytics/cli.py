@@ -188,6 +188,25 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    try:
+        for flag, attr in (
+            ("--min-passes", "min_passes"),
+            ("--max-workers", "max_workers"),
+            ("--limit", "limit"),
+            ("--top", "top"),
+            ("--top", "top_k"),
+        ):
+            val = getattr(args, attr, None)
+            if val is not None and val < 1:
+                raise ValueError(f"{flag} must be >= 1")
+
+        return _dispatch_command(args)
+    except (FileNotFoundError, ValueError) as exc:
+        print(str(exc))
+        return 1
+
+
+def _dispatch_command(args: argparse.Namespace) -> int:
     if args.command == "analyze":
         events = _resolve("load_events_from_file")(args.events_json)
         summary = _resolve("summarize_match")(events)
@@ -253,7 +272,7 @@ def main(argv: list[str] | None = None) -> int:
         selected_label, selected_model, _ = results[-1]
         if args.out_model:
             saved = _resolve("save_model")(selected_model, Path(args.out_model))
-            print(f"Saved model to {saved}")
+            print(f"Saved {selected_label} model to {saved}")
         if args.calibration_out:
             _, eval_shots = _resolve("split_xg_dataset")(shots)
             preds = _resolve("predict_xg")(selected_model, eval_shots)
@@ -348,17 +367,13 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.command == "similar":
         source = args.events_option or args.events_json
-        try:
-            matches = _resolve("load_events_source")(source)
-            ranked = _resolve("find_similar_players")(
-                args.player,
-                matches,
-                top_k=args.top_k,
-                min_minutes=args.min_minutes,
-            )
-        except (FileNotFoundError, ValueError) as exc:
-            print(str(exc))
-            return 1
+        matches = _resolve("load_events_source")(source)
+        ranked = _resolve("find_similar_players")(
+            args.player,
+            matches,
+            top_k=args.top_k,
+            min_minutes=args.min_minutes,
+        )
         if ranked.empty:
             print(f"No player matches found for {args.player!r}.")
             return 0

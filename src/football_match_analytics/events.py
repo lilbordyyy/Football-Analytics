@@ -181,41 +181,74 @@ def compute_freeze_frame_features(
     }
 
 
+def _safe_name(obj: Any, default: str = "Unknown") -> str:
+    """Extract a non-null 'name' string from a nested StatsBomb dict."""
+    if isinstance(obj, dict):
+        name = obj.get("name")
+        if name is not None:
+            return str(name)
+    return default
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    if value is None:
+        return default
+    return int(value)
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    if value is None:
+        return default
+    val = float(value)
+    return val if math.isfinite(val) else default
+
+
+def _parse_xy(loc: Any) -> tuple[float, float] | None:
+    if not loc or len(loc) < 2 or loc[0] is None or loc[1] is None:
+        return None
+    try:
+        x, y = float(loc[0]), float(loc[1])
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return None
+    return x, y
+
+
 def extract_shots(events: list[dict[str, Any]]) -> pd.DataFrame:
     """Extract shot events and geometric features into a DataFrame."""
     rows: list[dict[str, Any]] = []
     for ev in events:
-        if ev.get("type", {}).get("name") != "Shot":
+        if (ev.get("type") or {}).get("name") != "Shot":
             continue
-        loc = ev.get("location")
-        if not loc or len(loc) < 2:
+        xy = _parse_xy(ev.get("location"))
+        if xy is None:
             continue
-        x, y = float(loc[0]), float(loc[1])
+        x, y = xy
         shot = ev.get("shot") or {}
-        outcome = shot.get("outcome", {}).get("name", "Unknown")
-        period_value = ev.get("period")
-        period = int(period_value) if period_value is not None else 1
+        outcome = _safe_name(shot.get("outcome"), "Unknown")
+        period = _safe_int(ev.get("period"), 1)
         distance, angle = compute_shot_geometry(x, y)
         ff_features = compute_freeze_frame_features(x, y, shot.get("freeze_frame"))
         rows.append(
             {
                 "event_id": ev.get("id", ""),
-                "minute": int(ev.get("minute", 0)),
-                "second": int(ev.get("second", 0)),
+                "minute": _safe_int(ev.get("minute"), 0),
+                "second": _safe_int(ev.get("second"), 0),
                 "period": period,
-                "team": ev.get("team", {}).get("name", "Unknown"),
-                "player": ev.get("player", {}).get("name", "Unknown"),
+                "team": _safe_name(ev.get("team"), "Unknown"),
+                "player": _safe_name(ev.get("player"), "Unknown"),
                 "x": x,
                 "y": y,
                 "distance": distance,
                 "angle": angle,
-                "body_part": shot.get("body_part", {}).get("name", "Unknown"),
-                "shot_type": shot.get("type", {}).get("name", "Open Play"),
+                "body_part": _safe_name(shot.get("body_part"), "Unknown"),
+                "shot_type": _safe_name(shot.get("type"), "Open Play"),
                 "under_pressure": bool(ev.get("under_pressure", False)),
                 "first_time": bool(shot.get("first_time", False)),
                 "outcome": outcome,
                 "is_goal": int(outcome == "Goal"),
-                "statsbomb_xg": float(shot.get("statsbomb_xg", 0.0)),
+                "statsbomb_xg": _safe_float(shot.get("statsbomb_xg"), 0.0),
                 "is_shootout": period == 5,
                 **ff_features,
             }
@@ -235,25 +268,27 @@ def extract_passes(events: list[dict[str, Any]]) -> pd.DataFrame:
     """Extract pass events with completion and progressive-pass flags."""
     rows: list[dict[str, Any]] = []
     for ev in events:
-        if ev.get("type", {}).get("name") != "Pass":
+        if (ev.get("type") or {}).get("name") != "Pass":
             continue
-        loc = ev.get("location")
+        xy = _parse_xy(ev.get("location"))
         p = ev.get("pass") or {}
-        end_loc = p.get("end_location")
-        if not loc or len(loc) < 2 or not end_loc or len(end_loc) < 2:
+        end_xy = _parse_xy(p.get("end_location"))
+        if xy is None or end_xy is None:
             continue
-        x, y = float(loc[0]), float(loc[1])
-        end_x, end_y = float(end_loc[0]), float(end_loc[1])
+        x, y = xy
+        end_x, end_y = end_xy
         length = math.hypot(end_x - x, end_y - y)
-        completed = "outcome" not in p
+        completed = p.get("outcome") is None
         progressive = completed and _is_progressive(x, y, end_x, end_y)
+        recipient_obj = p.get("recipient")
+        recipient = recipient_obj.get("name") if isinstance(recipient_obj, dict) else None
         rows.append(
             {
                 "event_id": ev.get("id", ""),
-                "minute": int(ev.get("minute", 0)),
-                "team": ev.get("team", {}).get("name", "Unknown"),
-                "player": ev.get("player", {}).get("name", "Unknown"),
-                "recipient": (p.get("recipient") or {}).get("name"),
+                "minute": _safe_int(ev.get("minute"), 0),
+                "team": _safe_name(ev.get("team"), "Unknown"),
+                "player": _safe_name(ev.get("player"), "Unknown"),
+                "recipient": recipient,
                 "x": x,
                 "y": y,
                 "end_x": end_x,
@@ -270,21 +305,21 @@ def extract_carries(events: list[dict[str, Any]]) -> pd.DataFrame:
     """Extract ball-carry events with start/end coordinates and progressive flags."""
     rows: list[dict[str, Any]] = []
     for ev in events:
-        if ev.get("type", {}).get("name") != "Carry":
+        if (ev.get("type") or {}).get("name") != "Carry":
             continue
-        loc = ev.get("location")
+        xy = _parse_xy(ev.get("location"))
         carry = ev.get("carry") or {}
-        end_loc = carry.get("end_location")
-        if not loc or len(loc) < 2 or not end_loc or len(end_loc) < 2:
+        end_xy = _parse_xy(carry.get("end_location"))
+        if xy is None or end_xy is None:
             continue
-        x, y = float(loc[0]), float(loc[1])
-        end_x, end_y = float(end_loc[0]), float(end_loc[1])
+        x, y = xy
+        end_x, end_y = end_xy
         rows.append(
             {
                 "event_id": ev.get("id", ""),
-                "minute": int(ev.get("minute", 0)),
-                "team": ev.get("team", {}).get("name", "Unknown"),
-                "player": ev.get("player", {}).get("name", "Unknown"),
+                "minute": _safe_int(ev.get("minute"), 0),
+                "team": _safe_name(ev.get("team"), "Unknown"),
+                "player": _safe_name(ev.get("player"), "Unknown"),
                 "x": x,
                 "y": y,
                 "end_x": end_x,
@@ -306,48 +341,45 @@ def summarize_match(
 
     for ev in events:
         ev_type_obj = ev.get("type")
-        if not ev_type_obj:
+        if not isinstance(ev_type_obj, dict):
             continue
         ev_type = ev_type_obj.get("name")
         if ev_type == "Pass":
-            loc = ev.get("location")
+            xy = _parse_xy(ev.get("location"))
             p = ev.get("pass") or {}
-            end_loc = p.get("end_location")
-            if not loc or len(loc) < 2 or not end_loc or len(end_loc) < 2:
+            end_xy = _parse_xy(p.get("end_location"))
+            if xy is None or end_xy is None:
                 continue
-            team = (ev.get("team") or {}).get("name", "Unknown")
+            team = _safe_name(ev.get("team"), "Unknown")
             rec = stats.get(team)
             if rec is None:
                 rec = [0, 0, 0.0, 0, 0, 0, 0]
                 stats[team] = rec
             rec[3] += 1
-            if "outcome" not in p:
+            if p.get("outcome") is None:
                 rec[4] += 1
-                if _is_progressive(
-                    float(loc[0]), float(loc[1]), float(end_loc[0]), float(end_loc[1])
-                ):
+                if _is_progressive(xy[0], xy[1], end_xy[0], end_xy[1]):
                     rec[5] += 1
         elif ev_type == "Shot":
-            loc = ev.get("location")
-            if not loc or len(loc) < 2:
+            xy = _parse_xy(ev.get("location"))
+            if xy is None:
                 continue
-            team = (ev.get("team") or {}).get("name", "Unknown")
+            team = _safe_name(ev.get("team"), "Unknown")
             rec = stats.get(team)
             if rec is None:
                 rec = [0, 0, 0.0, 0, 0, 0, 0]
                 stats[team] = rec
-            period_value = ev.get("period")
-            period = int(period_value) if period_value is not None else 1
+            period = _safe_int(ev.get("period"), 1)
             is_shootout = period == 5
             shot = ev.get("shot") or {}
-            is_goal = 1 if (shot.get("outcome") or {}).get("name", "Unknown") == "Goal" else 0
+            is_goal = 1 if _safe_name(shot.get("outcome"), "Unknown") == "Goal" else 0
             if is_shootout:
                 shootout_events_exist = True
                 rec[6] += is_goal
             if include_shootout or not is_shootout:
                 rec[0] += 1
                 rec[1] += is_goal
-                rec[2] += float(shot.get("statsbomb_xg", 0.0))
+                rec[2] += _safe_float(shot.get("statsbomb_xg"), 0.0)
 
     rows: list[dict[str, Any]] = []
     for team in sorted(stats):

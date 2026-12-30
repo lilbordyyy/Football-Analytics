@@ -204,3 +204,58 @@ def test_score_xt_and_summarize_contributors() -> None:
     assert empty_scored.empty
     assert "xt_added" in empty_scored.columns
     assert summarize_xt_contributors(empty_scored).empty
+
+
+def test_train_xt_grid_rejects_non_positive_tol_and_handles_nulls() -> None:
+    events = _synthetic_xt_events()
+    with pytest.raises(ValueError, match="tol must be positive"):
+        train_xt_grid(events, tol=0.0)
+    with pytest.raises(ValueError, match="tol must be positive"):
+        train_xt_grid(events, tol=-1e-5)
+
+    events_with_nulls = [
+        *events,
+        {
+            "id": "p-null-outcome",
+            "type": {"name": "Pass"},
+            "location": [75.0, 40.0],
+            "pass": {"end_location": [105.0, 40.0], "outcome": None},
+        },
+        {
+            "id": "p-nan-loc",
+            "type": {"name": "Pass"},
+            "location": [float("nan"), 40.0],
+            "pass": {"end_location": [105.0, 40.0]},
+        },
+        {
+            "id": "c-inf-loc",
+            "type": {"name": "Carry"},
+            "location": [75.0, 40.0],
+            "carry": {"end_location": [float("inf"), 40.0]},
+        },
+        {
+            "id": "s-none-loc",
+            "type": {"name": "Shot"},
+            "location": [110.0, None],
+            "shot": {"outcome": {"name": "Goal"}},
+        },
+    ]
+    grid, info = train_xt_grid(events_with_nulls)
+    assert np.all(np.isfinite(grid))
+    assert info["n_moves"] > 0
+
+
+def test_score_xt_and_summarize_emit_no_future_warning() -> None:
+    import warnings
+
+    events = _synthetic_xt_events()
+    grid, _ = train_xt_grid(events)
+    passes = extract_passes(events)
+    carries = extract_carries(events)
+    actions = pd.concat([passes, carries], ignore_index=True)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        scored = score_xt(actions, grid)
+        summary = summarize_xt_contributors(scored, top_n=5)
+    assert not summary.empty
