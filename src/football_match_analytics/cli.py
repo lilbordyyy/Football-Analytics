@@ -27,6 +27,8 @@ from football_match_analytics.pitch import (
     render_shot_map,
     render_xg_timeline,
 )
+from football_match_analytics.report import generate_match_report
+from football_match_analytics.similarity import find_similar_players, load_events_source
 from football_match_analytics.xg_model import predict_xg, save_model, train_xg_model
 from football_match_analytics.xt import (
     load_xt_grid,
@@ -117,6 +119,49 @@ def build_parser() -> argparse.ArgumentParser:
     p_xt.add_argument("--top", type=int, default=10, help="Number of top contributors to print.")
     p_xt.add_argument("--grid-out", default=None, help="Optional JSON path to save the xT grid.")
     p_xt.add_argument("--grid-in", default=None, help="Optional JSON path to load an xT grid.")
+
+    p_report = sub.add_parser(
+        "report",
+        help="Generate a self-contained dark-mode HTML match dossier.",
+    )
+    p_report.add_argument("events_json", help="Path to a StatsBomb events JSON file.")
+    p_report.add_argument("--out", required=True, help="Output HTML path.")
+
+    p_similar = sub.add_parser(
+        "similar",
+        help="Find players with the closest standardized per-90 feature profile.",
+    )
+    p_similar.add_argument("player", help="Player name to match.")
+    p_similar.add_argument(
+        "events_json",
+        nargs="?",
+        default=None,
+        help="Optional events JSON file or directory.",
+    )
+    p_similar.add_argument(
+        "--events",
+        "--events-dir",
+        "--events-json",
+        "--folder",
+        dest="events_option",
+        default=None,
+        help="Events JSON file or folder (defaults to data/raw/events).",
+    )
+    p_similar.add_argument(
+        "--top",
+        "--top-k",
+        "-k",
+        dest="top_k",
+        type=int,
+        default=5,
+        help="Number of similar players to return (default: 5).",
+    )
+    p_similar.add_argument(
+        "--min-minutes",
+        type=float,
+        default=0.0,
+        help="Minimum minutes played to include a player (default: 0.0).",
+    )
 
     return parser
 
@@ -267,6 +312,31 @@ def main(argv: list[str] | None = None) -> int:
             print("No completed pass or carry actions found.")
         else:
             print(contributors.to_string(index=False))
+        return 0
+
+    if args.command == "report":
+        events = load_events_from_file(args.events_json)
+        out_path = generate_match_report(events, args.out)
+        print(f"Saved match dossier to {out_path}")
+        return 0
+
+    if args.command == "similar":
+        source = args.events_option or args.events_json
+        try:
+            matches = load_events_source(source)
+            ranked = find_similar_players(
+                args.player,
+                matches,
+                top_k=args.top_k,
+                min_minutes=args.min_minutes,
+            )
+        except (FileNotFoundError, ValueError) as exc:
+            print(str(exc))
+            return 1
+        if ranked.empty:
+            print(f"No player matches found for {args.player!r}.")
+            return 0
+        print(ranked.to_string(index=False))
         return 0
 
     return 1

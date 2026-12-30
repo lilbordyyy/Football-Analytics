@@ -20,7 +20,8 @@
 - **Shot, Pass & Carry Extraction:** Computes exact goal distance, visible goal angle, completion rates, progressive actions, and 12×8 Markov Expected Threat (`xT`) added via `fma xt`.
 - **xG Models & Calibration:** Extracts optional `shot.freeze_frame` spatial features, trains Logistic Regression or `HistGradientBoostingClassifier` pipelines (`--model logreg|hgb|both`), and exports dark-mode calibration curves vs StatsBomb xG.
 - **Dark-Mode Shot Maps:** Renders attacking-half shot maps sized by xG and colored by outcome (goals vs non-goals) directly to PNG without a GUI backend.
-- **Match Visualizations:** Exports per-team cumulative xG timelines and completed-pass networks with `fma xg-timeline` and `fma pass-network`.
+- **Match Visualizations & HTML Dossiers:** Exports per-team cumulative xG timelines (`fma xg-timeline`), completed-pass networks (`fma pass-network`), and portable dark-mode HTML Match Dossiers with base64-embedded charts (`fma report`).
+- **Player Similarity Finder:** Builds standardized per-90 player vectors across cached matches or a fixture and ranks cosine-similar players (`fma similar`).
 - **CLI & Notebook Ready:** Ships the `fma` command-line tool, a starter EDA notebook, and 100% offline `pytest` fixtures.
 
 ## Quick Start
@@ -35,6 +36,8 @@ uv run fma shot-map tests/fixtures/sample_match_events.json --team "Home FC" --o
 uv run fma xg-timeline tests/fixtures/sample_match_events.json --out outputs/xg_timeline.png
 uv run fma pass-network tests/fixtures/sample_match_events.json --team "Home FC" --out outputs/home_passes.png
 uv run fma xt tests/fixtures/sample_match_events.json --top 5
+uv run fma report tests/fixtures/sample_match_events.json --out outputs/match_dossier.html
+uv run fma similar "Player 1-1" tests/fixtures/sample_match_events.json --top 5
 ```
 
 Fetch a real StatsBomb Open Data match or full tournament into the local cache (`data/raw/`) and search cached matches offline:
