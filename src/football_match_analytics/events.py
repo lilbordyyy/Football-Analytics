@@ -1,0 +1,176 @@
+"""Shot, pass, and match summary extraction from StatsBomb events."""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+import pandas as pd
+
+PITCH_LENGTH = 120.0
+PITCH_WIDTH = 80.0
+GOAL_CENTER = (120.0, 40.0)
+GOAL_POST_LEFT = (120.0, 36.0)
+GOAL_POST_RIGHT = (120.0, 44.0)
+
+SHOT_COLUMNS = [
+    "event_id",
+    "minute",
+    "second",
+    "team",
+    "player",
+    "x",
+    "y",
+    "distance",
+    "angle",
+    "body_part",
+    "shot_type",
+    "under_pressure",
+    "first_time",
+    "outcome",
+    "is_goal",
+    "statsbomb_xg",
+]
+
+PASS_COLUMNS = [
+    "event_id",
+    "minute",
+    "team",
+    "player",
+    "x",
+    "y",
+    "end_x",
+    "end_y",
+    "length",
+    "completed",
+    "progressive",
+]
+
+
+def compute_shot_geometry(x: float, y: float) -> tuple[float, float]:
+    """Return (distance_to_goal_center, visible_goal_angle_radians) on a 120x80 pitch."""
+    dx_c = GOAL_CENTER[0] - x
+    dy_c = GOAL_CENTER[1] - y
+    distance = math.hypot(dx_c, dy_c)
+
+    v1x, v1y = GOAL_POST_LEFT[0] - x, GOAL_POST_LEFT[1] - y
+    v2x, v2y = GOAL_POST_RIGHT[0] - x, GOAL_POST_RIGHT[1] - y
+    n1 = math.hypot(v1x, v1y)
+    n2 = math.hypot(v2x, v2y)
+    if n1 == 0.0 or n2 == 0.0:
+        return distance, math.pi
+    cos_angle = max(-1.0, min(1.0, (v1x * v2x + v1y * v2y) / (n1 * n2)))
+    angle = math.acos(cos_angle)
+    return distance, angle
+
+
+def extract_shots(events: list[dict[str, Any]]) -> pd.DataFrame:
+    """Extract shot events and geometric features into a DataFrame."""
+    rows: list[dict[str, Any]] = []
+    for ev in events:
+        if ev.get("type", {}).get("name") != "Shot":
+            continue
+        loc = ev.get("location")
+        if not loc or len(loc) < 2:
+            continue
+        x, y = float(loc[0]), float(loc[1])
+        shot = ev.get("shot") or {}
+        outcome = shot.get("outcome", {}).get("name", "Unknown")
+        distance, angle = compute_shot_geometry(x, y)
+        rows.append(
+            {
+                "event_id": ev.get("id", ""),
+                "minute": int(ev.get("minute", 0)),
+                "second": int(ev.get("second", 0)),
+                "team": ev.get("team", {}).get("name", "Unknown"),
+                "player": ev.get("player", {}).get("name", "Unknown"),
+                "x": x,
+                "y": y,
+                "distance": distance,
+                "angle": angle,
+                "body_part": shot.get("body_part", {}).get("name", "Unknown"),
+                "shot_type": shot.get("type", {}).get("name", "Open Play"),
+                "under_pressure": bool(ev.get("under_pressure", False)),
+                "first_time": bool(shot.get("first_time", False)),
+                "outcome": outcome,
+                "is_goal": int(outcome == "Goal"),
+                "statsbomb_xg": float(shot.get("statsbomb_xg", 0.0)),
+            }
+        )
+    return pd.DataFrame(rows, columns=SHOT_COLUMNS)
+
+
+def extract_passes(events: list[dict[str, Any]]) -> pd.DataFrame:
+    """Extract pass events with completion and progressive-pass flags."""
+    rows: list[dict[str, Any]] = []
+    for ev in events:
+        if ev.get("type", {}).get("name") != "Pass":
+            continue
+        loc = ev.get("location")
+        p = ev.get("pass") or {}
+        end_loc = p.get("end_location")
+        if not loc or len(loc) < 2 or not end_loc or len(end_loc) < 2:
+            continue
+        x, y = float(loc[0]), float(loc[1])
+        end_x, end_y = float(end_loc[0]), float(end_loc[1])
+        length = math.hypot(end_x - x, end_y - y)
+        completed = "outcome" not in p
+        dist_start = math.hypot(GOAL_CENTER[0] - x, GOAL_CENTER[1] - y)
+        dist_end = math.hypot(GOAL_CENTER[0] - end_x, GOAL_CENTER[1] - end_y)
+        gain = dist_start - dist_end
+        progressive = completed and ((gain >= 10.0 and x >= 40.0) or gain >= 15.0)
+        rows.append(
+            {
+                "event_id": ev.get("id", ""),
+                "minute": int(ev.get("minute", 0)),
+                "team": ev.get("team", {}).get("name", "Unknown"),
+                "player": ev.get("player", {}).get("name", "Unknown"),
+                "x": x,
+                "y": y,
+                "end_x": end_x,
+                "end_y": end_y,
+                "length": length,
+                "completed": completed,
+                "progressive": progressive,
+            }
+        )
+    return pd.DataFrame(rows, columns=PASS_COLUMNS)
+
+
+def summarize_match(events: list[dict[str, Any]]) -> pd.DataFrame:
+    """Build a per-team match summary from StatsBomb events."""
+    shots = extract_shots(events)
+    passes = extract_passes(events)
+    teams = sorted(set(shots["team"].tolist()) | set(passes["team"].tolist()))
+    rows: list[dict[str, Any]] = []
+    for team in teams:
+        t_shots = shots[shots["team"] == team]
+        t_passes = passes[passes["team"] == team]
+        n_passes = int(len(t_passes))
+        completed_passes = int(t_passes["completed"].sum()) if n_passes else 0
+        pass_acc = (completed_passes / n_passes) if n_passes else 0.0
+        rows.append(
+            {
+                "team": team,
+                "shots": int(len(t_shots)),
+                "goals": int(t_shots["is_goal"].sum()) if not t_shots.empty else 0,
+                "statsbomb_xg": round(float(t_shots["statsbomb_xg"].sum()), 3)
+                if not t_shots.empty
+                else 0.0,
+                "passes": n_passes,
+                "pass_accuracy": round(pass_acc, 3),
+                "progressive_passes": int(t_passes["progressive"].sum()) if n_passes else 0,
+            }
+        )
+    return pd.DataFrame(
+        rows,
+        columns=[
+            "team",
+            "shots",
+            "goals",
+            "statsbomb_xg",
+            "passes",
+            "pass_accuracy",
+            "progressive_passes",
+        ],
+    )

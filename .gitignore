@@ -3,9 +3,12 @@ __pycache__/
 .venv/
 .pytest_cache/
 .ruff_cache/
+.ipynb_checkpoints/
 .env
 *.log
+*.joblib
 data/
+outputs/
 dist/
 build/
 .DS_Store

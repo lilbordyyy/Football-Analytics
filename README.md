@@ -2,35 +2,43 @@
 
 # Football-Match-Analytics
 
-<p><strong>Offline-first football match & player analytics on StatsBomb Open Data: cached event loader, baseline xG model, pitch shot-maps, and CLI.</strong></p>
+<p><strong>Explore StatsBomb Open Data matches, train a baseline xG model, and export dark-mode shot maps offline.</strong></p>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/lilbordyyy/Football-Match-Analytics/ci.yml?branch=main&style=flat-square&label=CI&labelColor=0D1117&color=161B22)](https://github.com/lilbordyyy/Football-Match-Analytics/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/lilbordyyy/=flat-square&label=Release&labelColor=0D1117&color=161B22)](https://github.com/lilbordyyy/Football-Match-Analytics/releases)
-[![Platform](https://img.shields.io/badge/Platform-Python%203.11%2B-161B22?style=flat-square&labelColor=0D1117)](#quick-start)
+![Platform](https://img.shields.io/badge/Platform-Python%203.11%2B-161B22?style=flat-square&labelColor=0D1117)
 [![License](https://img.shields.io/badge/License-MIT-161B22?style=flat-square&labelColor=0D1117)](LICENSE)
 
-<p><a href="#quick-start">Quick Start</a> · <a href="#faq">FAQ</a> · <a href="#guides">Guides</a> · <a href="https://github.com/lilbordyyy/Football-Match-Analytics/releases">Releases</a></p>
+<p><a href="#quick-start">Quick Start</a> · <a href="#faq">FAQ</a> · <a href="#guides">Guides</a> · <a href="#license">License</a></p>
+
+<img src="docs/hero-preview.svg" width="860" alt="Football-Match-Analytics offline pipeline and CLI preview">
 
 </div>
 
 ## Highlights
 
-- **Highlight 1:** Add key benefit here.
-- **Highlight 2:** Add key benefit here.
-- **Highlight 3:** Add key benefit here.
+- **Cached StatsBomb Loader:** Downloads competitions, matches, and events JSON once using Python's stdlib `urllib` and saves atomically to `data/raw/` for offline work.
+- **Shot & Pass Extraction:** Computes exact goal distance, visible goal angle, completion rates, and progressive-pass counts on StatsBomb's 120×80 pitch.
+- **Baseline xG Model:** Fits a `scikit-learn` Logistic Regression pipeline (Brier score, log loss, ROC-AUC) with atomic `joblib` save/load.
+- **Dark-Mode Shot Maps:** Renders attacking-half shot maps sized by xG and colored by outcome (goals vs non-goals) directly to PNG without a GUI backend.
+- **CLI & Notebook Ready:** Ships the `fma` command-line tool, a starter EDA notebook, and 100% offline `pytest` fixtures.
 
 ## Quick Start
 
-`powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1
-powershell -ExecutionPolicy Bypass -File .\run.ps1
-`
+Install dependencies with [uv](https://docs.astral.sh/uv/):
 
-To uninstall:
+```powershell
+uv sync --extra dev
+uv run fma analyze tests/fixtures/sample_match_events.json
+uv run fma train-xg tests/fixtures/sample_match_events.json
+uv run fma shot-map tests/fixtures/sample_match_events.json --team "Home FC" --out outputs/home_shots.png
+```
 
-`powershell
-powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
-`
+Fetch a real StatsBomb Open Data match into the local cache (`data/raw/`):
+
+```powershell
+uv run fma fetch --match-id 3869685
+uv run fma analyze data/raw/events/3869685.json
+```
 
 ## Guides
 
@@ -38,34 +46,17 @@ powershell -ExecutionPolicy Bypass -File .\uninstall.ps1
 <details>
 <summary><strong>FAQ</strong></summary>
 
-**What does this do?**
-Plain-English 1-sentence explanation for non-technical users.
+**Where does the data come from?**
+It reads the public [StatsBomb Open Data](https://github.com/statsbomb/open-data) repository on GitHub. Nothing is scraped.
 
-**Is it free and safe to use?**
-Yes. It is open source under the MIT License and runs locally on your device.
+**Do I need internet access after fetching a match?**
+No. All fetched JSON files stay in `data/raw/` (gitignored), and the test suite runs offline using the built-in fixture.
 
-**Do I need coding skills to use it?**
-No. Follow the Quick Start steps above to install and run it.
+**How do I run the starter notebook?**
+Run `uv sync --extra dev --extra notebooks`, then `uv run jupyter notebook notebooks/01_match_eda.ipynb`.
 
-**How do I uninstall or undo it?**
-Delete the folder (or run the uninstall script if included).
-
-</details>
-
-<details>
-<summary><strong>Usage &amp; Sample Output</strong></summary>
-
-Add sample commands or output here.
-
-</details>
-
-<details>
-<summary><strong>Tests</strong></summary>
-
-```powershell
-uv run ruff check .
-uv run pytest -v
-```
+**How do I run checks?**
+Run `uv run ruff check .` and `uv run pytest -v`.
 
 </details>
 
@@ -73,7 +64,8 @@ uv run pytest -v
 
 <div align="center">
 
-**Built by [lilbordyyy](https://github.com/lilbordyyy)** · [Contributing](https://github.com/lilbordyyy/.github/blob/main/CONTRIBUTING.md) · [MIT License](LICENSE) · [Support via Finance HQ](https://lilbordyyy.github.io/Finance-HQ/)
+<a id="license"></a>
+**Built by [lilbordyyy](https://github.com/lilbordyyy)** · [MIT License](LICENSE)
 
 <sub>Built and tested with help from Google Antigravity.</sub>
 
