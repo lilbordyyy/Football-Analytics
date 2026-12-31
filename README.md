@@ -145,6 +145,15 @@ All checks passed!
 
 </details>
 
+## Contributing
+
+Contributions are welcome — see [CONTRIBUTING.md](https://github.com/lilbordyyy/.github/blob/main/CONTRIBUTING.md) and browse [open good first issues](https://github.com/lilbordyyy/Football-Analytics/issues?q=is%3Aopen+label%3A%22good+first+issue%22):
+
+- **Add an offline custom fixture shot-map example** ([#41](https://github.com/lilbordyyy/Football-Analytics/issues/41)) — `good first issue`
+- **Multi-match xG benchmarks** — test logistic regression and HGB models on a public StatsBomb competition
+- **New pitch visuals & reports** — extend shot maps, pass networks, or the HTML match dossier
+- **Offline tests & docs** — add edge-case event parsing tests using `tests/fixtures/`
+
 ---
 
 <div align="center">
