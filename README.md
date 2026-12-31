@@ -6,6 +6,12 @@
   <img src="docs/hero-dark.svg" width="880" alt="Football-Analytics offline pipeline and CLI preview">
 </picture>
 
+<p>
+  <a href="https://github.com/lilbordyyy/Football-Analytics/releases"><img src="https://img.shields.io/github/v/release/lilbordyyy/Football-Analytics?style=flat&amp;label=release&amp;labelColor=0D1117&amp;color=FFC799" alt="Latest release"></a>
+  <a href="https://github.com/lilbordyyy/Football-Analytics/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/lilbordyyy/Football-Analytics/ci.yml?branch=main&amp;style=flat&amp;label=CI&amp;labelColor=0D1117&amp;color=30D158" alt="CI status"></a>
+  <a href="#license"><img src="https://img.shields.io/badge/license-MIT-30363D?style=flat&amp;labelColor=0D1117" alt="License: MIT"></a>
+</p>
+
 <p><a href="#quick-start">Quick Start</a> · <a href="#spec">Commands</a> · <a href="#faq">FAQ</a> · <a href="#license">License</a></p>
 
 </div>
