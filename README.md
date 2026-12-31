@@ -68,16 +68,22 @@ uv run fma analyze data/raw/events/3869685.json
 <details>
 <summary><strong>FAQ</strong></summary>
 
-**Where does the data come from?**
+**Where does the data come from?**<br>
 It reads the public [StatsBomb Open Data](https://github.com/statsbomb/open-data) repository on GitHub. Nothing is scraped.
 
-**Do I need internet access after fetching a match?**
-No. All fetched JSON files stay in `data/raw/` (gitignored), and the test suite runs offline using the built-in fixture.
+---
 
-**How do I run the starter notebook?**
+**Do I need internet access after fetching a match?**<br>
+**No.** All fetched JSON files stay in `data/raw/` (gitignored), and the test suite runs offline using the built-in fixture.
+
+---
+
+**How do I run the starter notebook?**<br>
 Run `uv sync --extra dev --extra notebooks`, then `uv run jupyter notebook notebooks/01_match_eda.ipynb`.
 
-**How do I run checks?**
+---
+
+**How do I run checks?**<br>
 Run `uv run ruff check .` and `uv run pytest -v`.
 
 </details>
