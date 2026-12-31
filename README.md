@@ -18,15 +18,6 @@
 
 Explore StatsBomb Open Data matches, train xG and xT models, and export dark-mode shot maps and portable HTML dossiers completely offline after caching.
 
-<div align="center">
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/bento-dark.svg">
-  <source media="(prefers-color-scheme: light)" srcset="docs/bento-light.svg">
-  <img src="docs/bento-dark.svg" width="880" alt="Football-Analytics module overview">
-</picture>
-
-</div>
 
 ## Spec
 
