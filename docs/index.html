@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Football-Analytics — Offline StatsBomb analytics</title>
+  <meta name="description" content="Cache StatsBomb Open Data locally, train xG and xT models, and export shot maps, pass networks, and portable HTML dossiers.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="site.css">
+</head>
+<body>
+  <a class="gl-skip" href="#main">Skip to content</a>
+
+  <header class="gl-header">
+    <div class="gl-container gl-header-inner">
+      <a class="gl-brand" href="#top">
+        <span class="gl-brand-mark" aria-hidden="true">G</span>
+        <span>Football-Analytics</span>
+      </a>
+      <nav class="gl-nav" aria-label="Primary">
+        <a href="#overview">Overview</a>
+        <a href="#spec">Spec</a>
+        <a href="#quick-start">Quick Start</a>
+        <button class="gl-theme-btn" type="button" id="theme-toggle" aria-label="Toggle color theme">Theme</button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main">
+    <section id="top" class="gl-band">
+      <div class="gl-container">
+        <span class="gl-eyebrow">Python 3.11+ · scikit-learn · NumPy</span>
+        <h1 class="gl-h1">Match analytics without a cloud backend.</h1>
+        <p class="gl-lead">Cache StatsBomb Open Data locally, train xG and xT models, and export shot maps, pass networks, and portable HTML dossiers.</p>
+        <div class="gl-actions">
+          <a class="gl-btn gl-btn--primary" href="https://github.com/lilbordyyy/Football-Analytics/releases">View Releases</a>
+          <a class="gl-btn" href="https://github.com/lilbordyyy/Football-Analytics">View Repo</a>
+        </div>
+        <div class="gl-hero-media">
+          <picture>
+            <source media="(prefers-color-scheme: dark)" srcset="hero-dark.svg">
+            <source media="(prefers-color-scheme: light)" srcset="hero-light.svg">
+            <img src="hero-dark.svg" width="880" height="280" alt="Football-Analytics — Offline StatsBomb analytics hero preview">
+          </picture>
+        </div>
+      </div>
+    </section>
+
+    <section id="overview" class="gl-band gl-band--alt">
+      <div class="gl-container">
+        <span class="gl-eyebrow">Modules</span>
+        <h2 class="gl-h2">From raw JSON to portable match dossiers.</h2>
+        <div class="gl-bento">
+        <article class="gl-card gl-card--wide">
+          <span class="gl-card-kicker">Loader</span>
+          <h3>Parallel Cache &amp; SQLite</h3>
+          <p>Fetch competitions once using stdlib urllib and ThreadPoolExecutor, then search offline.</p>
+        </article>
+        <article class="gl-card gl-card--wide">
+          <span class="gl-card-kicker">Models</span>
+          <h3>xG &amp; 12x8 Markov xT</h3>
+          <p>Supports freeze-frame features, Logistic Regression, HistGradientBoosting, and calibration curves.</p>
+        </article>
+        <article class="gl-card">
+          <span class="gl-card-kicker">Visuals</span>
+          <h3>Shot Maps &amp; Pass Nets</h3>
+          <p>Render dark-mode PNG plots headlessly with zero GUI backend.</p>
+        </article>
+        <article class="gl-card">
+          <span class="gl-card-kicker">Reports</span>
+          <h3>HTML Match Dossiers</h3>
+          <p>Self-contained dark-mode HTML reports with base64-embedded charts.</p>
+        </article>
+        <article class="gl-card">
+          <span class="gl-card-kicker">Scouting</span>
+          <h3>Player Similarity</h3>
+          <p>Standardized per-90 player vectors ranked with cosine similarity.</p>
+        </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="spec" class="gl-band">
+      <div class="gl-container">
+        <span class="gl-eyebrow">CLI Reference</span>
+        <h2 class="gl-h2">Core fma subcommands.</h2>
+        <div class="gl-table-wrap">
+          <table class="gl-table">
+            <thead>
+              <tr><th>Command</th><th>Output</th></tr>
+            </thead>
+            <tbody>
+            <tr><td><code>fma fetch-competition</code></td><td>Cached JSON events and SQLite index</td></tr>
+            <tr><td><code>fma train-xg</code></td><td>Fitted xG pipeline + calibration curve PNG</td></tr>
+            <tr><td><code>fma xt</code></td><td>12x8 Markov Expected Threat rankings</td></tr>
+            <tr><td><code>fma report</code></td><td>Portable HTML Match Dossier</td></tr>
+            <tr><td><code>fma similar</code></td><td>Cosine-similar player rankings</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="quick-start" class="gl-band gl-band--alt">
+      <div class="gl-container">
+        <span class="gl-eyebrow">Quick Start</span>
+        <h2 class="gl-h2">Run on the built-in offline fixture.</h2>
+        <p class="gl-lead">No downloads needed to test analysis, models, charts, and dossiers.</p>
+        <pre class="gl-code"><code>uv sync --extra dev
+uv run fma analyze tests/fixtures/sample_match_events.json
+uv run fma report tests/fixtures/sample_match_events.json --out outputs/match_dossier.html</code></pre>
+      </div>
+    </section>
+
+    <section id="faq" class="gl-band">
+      <div class="gl-container">
+        <span class="gl-eyebrow">FAQ</span>
+        <h2 class="gl-h2">Common questions.</h2>
+        <div class="gl-faq">
+        <details>
+          <summary>Where does the data come from?</summary>
+          <p>The public StatsBomb Open Data GitHub repo. Nothing is scraped.</p>
+        </details>
+        <details>
+          <summary>Does pytest need internet?</summary>
+          <p>No. All unit tests run offline against the bundled fixture.</p>
+        </details>
+        <details>
+          <summary>Can I run notebooks?</summary>
+          <p>Install with uv sync --extra dev --extra notebooks and open notebooks/01_match_eda.ipynb.</p>
+        </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="gl-footer">
+    <div class="gl-container">
+      <div class="gl-footer-grid">
+        <div>
+          <h4>Football-Analytics</h4>
+          <p style="margin:0;color:var(--gl-text-muted);font-size:14px;max-width:34ch;">Offline-first football match and player analytics on StatsBomb Open Data. MIT licensed.</p>
+        </div>
+        <div>
+          <h4>Project</h4>
+          <ul>
+            <li><a href="https://github.com/lilbordyyy/Football-Analytics">GitHub Repo</a></li>
+            <li><a href="https://github.com/lilbordyyy/Football-Analytics/releases">Releases</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>Data</h4>
+          <ul>
+            <li><a href="https://github.com/statsbomb/open-data">StatsBomb Open Data</a></li>
+            <li><a href="https://github.com/lilbordyyy/Football-Analytics/blob/main/LICENSE">MIT License</a></li>
+          </ul>
+        </div>
+        <div>
+          <h4>More</h4>
+          <ul>
+            <li><a href="https://github.com/lilbordyyy">lilbordyyy</a></li>
+            <li><a href="https://lilbordyyy.github.io/Finance-HQ/">Finance HQ</a></li>
+          </ul>
+        </div>
+      </div>
+      <div class="gl-footer-meta">
+        <span>Built by <a href="https://github.com/lilbordyyy">lilbordyyy</a> · Gridline Design System</span>
+        <span>Built and tested with help from Google Antigravity.</span>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var root = document.documentElement;
+      var btn = document.getElementById("theme-toggle");
+      var saved = localStorage.getItem("gl-theme");
+      if (saved === "light" || saved === "dark") {
+        root.setAttribute("data-theme", saved);
+      }
+      function label() {
+        var active = root.getAttribute("data-theme");
+        if (!active) {
+          active = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        btn.textContent = active === "dark" ? "Light" : "Dark";
+      }
+      label();
+      btn.addEventListener("click", function () {
+        var current = root.getAttribute("data-theme");
+        if (!current) {
+          current = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+        }
+        var next = current === "dark" ? "light" : "dark";
+        root.setAttribute("data-theme", next);
+        localStorage.setItem("gl-theme", next);
+        label();
+      });
+    })();
+  </script>
+</body>
+</html>
