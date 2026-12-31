@@ -389,3 +389,27 @@ def test_cli_recovers_corrupt_cache_and_rejects_non_dict_json(tmp_path: Path, ca
     assert bad_code == 1
     assert "Traceback" not in bad_captured.out
     assert "Traceback" not in bad_captured.err
+
+
+def test_cli_search_handles_locked_sqlite_without_deleting_or_traceback(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    import sqlite3
+
+    db_path = tmp_path / "cache_index.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE sentinel (id INTEGER PRIMARY KEY)")
+    conn.commit()
+    conn.close()
+
+    def raise_locked(*_args, **_kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr("football_match_analytics.loader._sync_cache_index_conn", raise_locked)
+    code = main(["search", "Argentina", "--cache-dir", str(tmp_path)])
+    captured = capsys.readouterr()
+    assert code == 1
+    assert db_path.is_file()
+    assert "locked" in captured.out
+    assert "Traceback" not in captured.out
+    assert "Traceback" not in captured.err

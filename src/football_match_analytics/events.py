@@ -193,13 +193,21 @@ def _safe_name(obj: Any, default: str = "Unknown") -> str:
 def _safe_int(value: Any, default: int = 0) -> int:
     if value is None:
         return default
-    return int(value)
+    try:
+        if isinstance(value, float) and not math.isfinite(value):
+            return default
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
     if value is None:
         return default
-    val = float(value)
+    try:
+        val = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
     return val if math.isfinite(val) else default
 
 
@@ -219,7 +227,8 @@ def extract_shots(events: list[dict[str, Any]]) -> pd.DataFrame:
     """Extract shot events and geometric features into a DataFrame."""
     rows: list[dict[str, Any]] = []
     for ev in events:
-        if (ev.get("type") or {}).get("name") != "Shot":
+        ev_type_obj = ev.get("type")
+        if not isinstance(ev_type_obj, dict) or ev_type_obj.get("name") != "Shot":
             continue
         xy = _parse_xy(ev.get("location"))
         if xy is None:
@@ -268,7 +277,8 @@ def extract_passes(events: list[dict[str, Any]]) -> pd.DataFrame:
     """Extract pass events with completion and progressive-pass flags."""
     rows: list[dict[str, Any]] = []
     for ev in events:
-        if (ev.get("type") or {}).get("name") != "Pass":
+        ev_type_obj = ev.get("type")
+        if not isinstance(ev_type_obj, dict) or ev_type_obj.get("name") != "Pass":
             continue
         xy = _parse_xy(ev.get("location"))
         p = ev.get("pass") or {}
@@ -305,7 +315,8 @@ def extract_carries(events: list[dict[str, Any]]) -> pd.DataFrame:
     """Extract ball-carry events with start/end coordinates and progressive flags."""
     rows: list[dict[str, Any]] = []
     for ev in events:
-        if (ev.get("type") or {}).get("name") != "Carry":
+        ev_type_obj = ev.get("type")
+        if not isinstance(ev_type_obj, dict) or ev_type_obj.get("name") != "Carry":
             continue
         xy = _parse_xy(ev.get("location"))
         carry = ev.get("carry") or {}

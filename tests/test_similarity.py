@@ -491,3 +491,14 @@ def test_load_events_source_skips_dotdirs_and_rejects_metadata_only_cache_root(
     loaded = load_events_source(events_root)
     assert len(loaded) == 1
     assert loaded[0][0]["id"] == "ok"
+
+
+def test_load_events_source_ignores_directory_named_json(tmp_path: Path) -> None:
+    events_dir = tmp_path / "events"
+    (events_dir / "fake.json").mkdir(parents=True)
+    (events_dir / "real.json").write_text(
+        json.dumps([{"id": "ok", "type": {"name": "Shot"}}]), encoding="utf-8"
+    )
+    loaded = load_events_source(tmp_path)
+    assert len(loaded) == 1
+    assert loaded[0][0]["id"] == "ok"

@@ -157,6 +157,15 @@ def _index_db_path(cache_dir: Path | str) -> Path:
     return Path(cache_dir) / INDEX_DB_FILENAME
 
 
+def _is_corrupt_db_error(exc: sqlite3.DatabaseError) -> bool:
+    """Return False for transient lock/busy/readonly OperationalErrors."""
+    if isinstance(exc, sqlite3.OperationalError):
+        msg = str(exc).casefold()
+        if any(token in msg for token in ("locked", "busy", "readonly", "read-only")):
+            return False
+    return True
+
+
 def _reset_index_db(db_path: Path) -> None:
     """Remove a corrupted SQLite cache index and any journal/WAL sidecars."""
     for suffix in ("", "-wal", "-shm", "-journal"):
@@ -253,9 +262,9 @@ def _upsert_matches_index(
                         source_row,
                     )
             return db_path
-        except sqlite3.DatabaseError:
+        except sqlite3.DatabaseError as exc:
             conn.close()
-            if attempt == 0:
+            if attempt == 0 and _is_corrupt_db_error(exc):
                 _reset_index_db(db_path)
                 continue
             raise
@@ -310,7 +319,9 @@ def _sync_cache_index_conn(
                 "SELECT rel_path, mtime_ns, size, ino FROM index_sources"
             )
         }
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as exc:
+        if not _is_corrupt_db_error(exc):
+            raise
         recorded = None
 
     if recorded is not None:
@@ -388,9 +399,9 @@ def sync_cache_index(
         try:
             _sync_cache_index_conn(conn, base, preloaded=preloaded)
             return db_path
-        except sqlite3.DatabaseError:
+        except sqlite3.DatabaseError as exc:
             conn.close()
-            if attempt == 0:
+            if attempt == 0 and _is_corrupt_db_error(exc):
                 _reset_index_db(db_path)
                 continue
             raise
@@ -512,9 +523,9 @@ def search_cached_matches(
             _sync_cache_index_conn(conn, base)
             rows = conn.execute(sql, params).fetchall()
             break
-        except sqlite3.DatabaseError:
+        except sqlite3.DatabaseError as exc:
             conn.close()
-            if attempt == 0:
+            if attempt == 0 and _is_corrupt_db_error(exc):
                 _reset_index_db(db_path)
                 continue
             raise

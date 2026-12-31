@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -204,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError(f"{flag} must be >= 1")
 
         return _dispatch_command(args)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, sqlite3.Error) as exc:
         print(str(exc))
         return 1
 

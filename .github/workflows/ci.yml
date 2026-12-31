@@ -52,6 +52,32 @@ jobs:
           }
           Write-Host "PS 5.1 AST check passed: $target"
 
+      - name: PowerShell 7 AST check
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $target = Join-Path $PWD 'installer\launch.ps1'
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($target, [ref]$tokens, [ref]$errors)
+          if ($errors.Count -gt 0) {
+            foreach ($err in $errors) {
+              Write-Host "AST error: $($err.Message)" -ForegroundColor Red
+            }
+            exit 1
+          }
+          Write-Host "PS 7 AST check passed: $target"
+
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync --frozen --extra dev
+
+      - name: Test installer
+        run: uv run pytest tests/test_installer.py -v
+
       - name: Read package version
         id: meta
         shell: powershell
@@ -83,6 +109,8 @@ jobs:
 
       - name: Build Windows installer
         shell: powershell
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
         run: |
           $ErrorActionPreference = 'Stop'
           $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
@@ -110,7 +138,7 @@ jobs:
             }
           }
 
-          $version = '${{ steps.meta.outputs.version }}'
+          $version = $env:APP_VERSION
           $prevEap = $ErrorActionPreference
           try {
             $ErrorActionPreference = 'Continue'

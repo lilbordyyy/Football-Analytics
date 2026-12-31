@@ -292,3 +292,22 @@ def test_xt_rejects_nonfinite_coords_and_handles_nullable_boolean() -> None:
     assert scored.loc[1, "xt_added"] > 0.0
     assert math.isnan(scored.loc[2, "xt_added"])
     assert set(summary["player"]) == {"Playmaker", "Winger"}
+
+
+def test_xt_rejects_nan_tol_and_summarizes_object_string_xt() -> None:
+    events = _synthetic_xt_events()
+    with pytest.raises(ValueError, match="tol must be positive"):
+        train_xt_grid(events, tol=float("nan"))
+    with pytest.raises(ValueError, match="tol must be positive"):
+        train_xt_grid(events, tol=float("inf"))
+
+    actions = pd.DataFrame(
+        {
+            "team": ["Home FC", "Home FC"],
+            "player": ["Playmaker", "Playmaker"],
+            "xt_added": pd.Series(["0.1", "0.2"], dtype="object"),
+        }
+    )
+    summary = summarize_xt_contributors(actions, top_n=5)
+    assert len(summary) == 1
+    assert math.isclose(float(summary.loc[0, "total_xt"]), 0.3, abs_tol=1e-6)

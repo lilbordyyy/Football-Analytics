@@ -22,6 +22,14 @@ def test_installer_files_and_static_guards() -> None:
     iss_text = ISS_SCRIPT.read_text(encoding="utf-8")
 
     assert "-notlike" not in launch_text
+    assert "ArchitecturesAllowed=x64compatible" in iss_text
+    assert "ArchitecturesInstallIn64BitMode=x64compatible" in iss_text
+
+    ci_text = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "pytest tests/test_installer.py" in ci_text
+    assert "APP_VERSION: ${{ steps.meta.outputs.version }}" in ci_text
+    assert "$version = '${{ steps.meta.outputs.version }}'" not in ci_text
+    assert "$version = $env:APP_VERSION" in ci_text
 
     for source_rel in re.findall(r'(?m)^Source:\s*"([^"]+)"', iss_text):
         cleaned = source_rel.replace("\\", "/")

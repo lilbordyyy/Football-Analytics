@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from football_match_analytics.events import PITCH_LENGTH, PITCH_WIDTH, _parse_xy
+from football_match_analytics.events import PITCH_LENGTH, PITCH_WIDTH, _parse_xy, _safe_int
 
 XT_N_X = 12
 XT_N_Y = 8
@@ -70,7 +70,7 @@ def train_xt_grid(
         raise ValueError("Grid dimensions n_x and n_y must be positive.")
     if max_iter < 1:
         raise ValueError("max_iter must be at least 1.")
-    if tol <= 0.0:
+    if not math.isfinite(tol) or tol <= 0.0:
         raise ValueError("tol must be positive.")
 
     n_cells = n_y * n_x
@@ -151,8 +151,7 @@ def train_xt_grid(
             xy = _parse_xy(ev.get("location"))
             if xy is None:
                 continue
-            period_value = ev.get("period")
-            period = int(period_value) if period_value is not None else 1
+            period = _safe_int(ev.get("period"), 1)
             if period == 5:
                 continue
             sx = floor((xy[0] / PITCH_LENGTH) * n_x)
@@ -277,12 +276,14 @@ def summarize_xt_contributors(actions_df: pd.DataFrame, top_n: int = 10) -> pd.D
     if actions_df.empty:
         return pd.DataFrame(columns=XT_CONTRIBUTOR_COLUMNS)
 
-    df = actions_df
+    df = actions_df.copy()
     if "completed" in df.columns:
         df = df.loc[df["completed"].ne(False).fillna(True)]
     if "xt_added" in df.columns:
         xt_vals = pd.to_numeric(df["xt_added"], errors="coerce").to_numpy(dtype=np.float64)
-        df = df.loc[np.isfinite(xt_vals)]
+        mask = np.isfinite(xt_vals)
+        df = df.loc[mask].copy()
+        df["xt_added"] = xt_vals[mask]
     if df.empty:
         return pd.DataFrame(columns=XT_CONTRIBUTOR_COLUMNS)
 

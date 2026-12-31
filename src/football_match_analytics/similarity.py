@@ -55,7 +55,8 @@ def load_events_source(source: str | Path | None = None) -> list[list[dict[str, 
         files = sorted(
             event_file
             for event_file in search_root.rglob("*.json")
-            if not any(part.startswith(".") for part in event_file.relative_to(search_root).parts)
+            if event_file.is_file()
+            and not any(part.startswith(".") for part in event_file.relative_to(search_root).parts)
         )
         if not files:
             raise ValueError(f"No event JSON files found in {path}")
@@ -70,9 +71,9 @@ def _estimate_match_minutes(
 ) -> dict[str, float]:
     """Estimate minutes played per player for a single match (excluding shootouts)."""
     non_shootout_mins = [
-        int(ev["minute"])
+        _safe_int(ev.get("minute"), 0)
         for ev in events
-        if ev.get("period", 1) != 5 and ev.get("minute") is not None
+        if _safe_int(ev.get("period"), 1) != 5 and ev.get("minute") is not None
     ]
     match_duration = float(max(max(non_shootout_mins, default=90), 90))
 
@@ -81,9 +82,12 @@ def _estimate_match_minutes(
     sub_off: dict[str, float] = {}
 
     for ev in events:
-        if ev.get("period", 1) == 5:
+        if _safe_int(ev.get("period"), 1) == 5:
             continue
-        ev_type = (ev.get("type") or {}).get("name")
+        ev_type_obj = ev.get("type")
+        if not isinstance(ev_type_obj, dict):
+            continue
+        ev_type = ev_type_obj.get("name")
         if ev_type == "Starting XI":
             for item in (ev.get("tactics") or {}).get("lineup") or []:
                 if not isinstance(item, dict):
@@ -92,7 +96,7 @@ def _estimate_match_minutes(
                 if name:
                     starters.add(str(name))
         elif ev_type == "Substitution":
-            minute = float(ev.get("minute") or 0)
+            minute = _safe_float(ev.get("minute"), 0.0)
             out_name = (ev.get("player") or {}).get("name")
             in_name = ((ev.get("substitution") or {}).get("replacement") or {}).get("name")
             if out_name:
@@ -116,12 +120,15 @@ def _extract_lineup_teams(events: list[dict[str, Any]]) -> dict[str, str]:
     """Map players from Starting XI and Substitution events to their team name."""
     teams: dict[str, str] = {}
     for ev in events:
-        if ev.get("period", 1) == 5:
+        if _safe_int(ev.get("period"), 1) == 5:
             continue
         team_name = (ev.get("team") or {}).get("name")
         if not team_name:
             continue
-        ev_type = (ev.get("type") or {}).get("name")
+        ev_type_obj = ev.get("type")
+        if not isinstance(ev_type_obj, dict):
+            continue
+        ev_type = ev_type_obj.get("name")
         if ev_type == "Starting XI":
             for item in (ev.get("tactics") or {}).get("lineup") or []:
                 if not isinstance(item, dict):
@@ -163,7 +170,7 @@ def _accumulate_match_fast(
         if is_non_shootout:
             minute_val = ev.get("minute")
             if minute_val is not None:
-                m_int = int(minute_val)
+                m_int = _safe_int(minute_val, 0)
                 if m_int > max_minute:
                     max_minute = m_int
 
@@ -234,7 +241,7 @@ def _accumulate_match_fast(
                     if team_name:
                         lineup_teams[pstr] = str(team_name)
         elif ev_type == "Substitution" and is_non_shootout:
-            minute = float(ev.get("minute") or 0)
+            minute = _safe_float(ev.get("minute"), 0.0)
             team_name = (ev.get("team") or {}).get("name")
             out_name = (ev.get("player") or {}).get("name")
             in_name = ((ev.get("substitution") or {}).get("replacement") or {}).get("name")

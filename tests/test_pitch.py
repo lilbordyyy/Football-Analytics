@@ -352,3 +352,122 @@ def test_render_xg_timeline_handles_null_team_without_warning(
         warnings.simplefilter("error", UserWarning)
         render_xg_timeline(shots, tmp_path / "ignored.png")
     assert len(captured["figure"].axes[0].lines) == 1
+
+
+def test_render_xg_timeline_duplicate_index_multiple_periods_stays_monotonic(
+    monkeypatch, tmp_path: Path
+) -> None:
+    captured = {}
+
+    def capture_figure(fig, output_path):
+        captured["figure"] = fig
+        return Path(output_path)
+
+    monkeypatch.setattr(pitch, "_save_figure_atomic", capture_figure)
+    shots = pd.DataFrame(
+        [
+            {"period": 1, "minute": 10, "team": "Home FC", "statsbomb_xg": 0.2, "is_goal": 0},
+            {"period": 1, "minute": 46, "team": "Home FC", "statsbomb_xg": 0.3, "is_goal": 1},
+            {"period": 2, "minute": 45, "team": "Home FC", "statsbomb_xg": 0.4, "is_goal": 0},
+        ],
+        index=[0, 0, 0],
+    )
+    render_xg_timeline(shots, tmp_path / "dup.png")
+    xs = list(captured["figure"].axes[0].lines[0].get_xdata())
+    assert len(xs) == 4
+    assert all(b >= a for a, b in zip(xs, xs[1:], strict=False))
+
+
+def test_render_shot_map_and_timeline_handle_nullable_object_string_goals_and_inf(
+    monkeypatch, tmp_path: Path
+) -> None:
+    import warnings
+
+    captured = {}
+
+    def capture_figure(fig, output_path):
+        captured["figure"] = fig
+        return Path(output_path)
+
+    monkeypatch.setattr(pitch, "_save_figure_atomic", capture_figure)
+
+    # Nullable boolean is_goal with pd.NA + inf coords/xG
+    shots_nullable = pd.DataFrame(
+        {
+            "x": [108.0, 104.0, float("inf")],
+            "y": [40.0, 35.0, 40.0],
+            "statsbomb_xg": [0.3, float("inf"), 0.5],
+            "is_goal": pd.array([True, pd.NA, False], dtype="boolean"),
+            "minute": [10, 20, 30],
+            "period": [1, 1, 1],
+            "team": ["Home FC", "Home FC", "Home FC"],
+        }
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        render_shot_map(shots_nullable, tmp_path / "shot_nullable.png")
+        footer = " ".join(t.get_text() for t in captured["figure"].texts)
+        assert "Shots: 2" in footer
+        assert "Goals: 1" in footer
+        assert "Total xG: 0.30" in footer
+        render_xg_timeline(shots_nullable, tmp_path / "tl_nullable.png")
+
+    # Object is_goal with None/NaN and string "0"/"1" without FutureWarning
+    shots_obj = pd.DataFrame(
+        {
+            "x": [108.0, 104.0, 110.0, 106.0],
+            "y": [40.0, 35.0, 38.0, 42.0],
+            "statsbomb_xg": [0.2, 0.3, 0.4, 0.1],
+            "is_goal": pd.Series(["1", "0", None, float("nan")], dtype="object"),
+            "minute": [5, 15, 25, 35],
+            "period": [1, 1, 1, 1],
+            "team": ["Home FC", "Home FC", "Home FC", "Home FC"],
+        }
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        render_shot_map(shots_obj, tmp_path / "shot_obj.png")
+        footer_obj = " ".join(t.get_text() for t in captured["figure"].texts)
+        assert "Goals: 1" in footer_obj
+        render_xg_timeline(shots_obj, tmp_path / "tl_obj.png")
+
+
+def test_render_calibration_curve_nullable_and_length_mismatch(tmp_path: Path) -> None:
+    import pytest
+
+    y_true = pd.Series([1, 0, pd.NA, 1, 0], dtype="Int64")
+    probs = pd.Series([0.8, 0.2, 0.5, pd.NA, 0.1], dtype="Float64")
+    out = tmp_path / "cal_nullable.png"
+    render_calibration_curve(y_true, probs, out, statsbomb_xg=probs)
+    assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+    # Length-1 broadcast trap must raise ValueError
+    with pytest.raises(ValueError, match="Length mismatch"):
+        render_calibration_curve([1, 0, 1], [0.5], tmp_path / "bad.png")
+    with pytest.raises(ValueError, match="Length mismatch"):
+        render_calibration_curve(
+            [1, 0, 1], [0.2, 0.8, 0.5], tmp_path / "bad2.png", statsbomb_xg=[0.3]
+        )
+
+
+def test_render_pass_network_ignores_nonfinite_coords(monkeypatch, tmp_path: Path) -> None:
+    captured = {}
+
+    def capture_figure(fig, output_path):
+        captured["figure"] = fig
+        return Path(output_path)
+
+    monkeypatch.setattr(pitch, "_save_figure_atomic", capture_figure)
+    passes = pd.DataFrame(
+        [
+            {"team": "Home FC", "completed": True, "player": "A", "recipient": "B",
+             "x": 20.0, "y": 30.0},
+            {"team": "Home FC", "completed": True, "player": "A", "recipient": "B",
+             "x": float("inf"), "y": 30.0},
+            {"team": "Home FC", "completed": True, "player": "B", "recipient": "A",
+             "x": float("-inf"), "y": 40.0},
+        ]
+    )
+    render_pass_network(passes, tmp_path / "pn_inf.png", team="Home FC", min_passes=1)
+    ax = captured["figure"].axes[0]
+    assert len(ax.collections[0].get_offsets()) == 1

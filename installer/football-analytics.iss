@@ -4,6 +4,8 @@
 
 [Setup]
 AppId={{A7E4C9B1-5D3F-4B2A-9E8C-1F6D2A3B4C5E}}
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
 AppName=Football-Analytics
 AppVersion={#AppVersion}
 AppVerName=Football-Analytics v{#AppVersion}

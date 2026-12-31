@@ -574,3 +574,27 @@ def test_load_and_fetch_reject_non_dict_json_items(tmp_path: Path) -> None:
         with pytest.raises(ValueError, match="objects"):
             fetch_json_cached("events/555.json", cache_dir=tmp_path)
     assert not (tmp_path / "events" / "555.json").exists()
+
+
+def test_locked_sqlite_index_is_not_deleted(tmp_path: Path, monkeypatch) -> None:
+    import sqlite3
+
+    from football_match_analytics.loader import sync_cache_index
+
+    db_path = tmp_path / INDEX_DB_FILENAME
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE sentinel (id INTEGER PRIMARY KEY)")
+    conn.commit()
+    conn.close()
+
+    def raise_locked(*_args, **_kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr("football_match_analytics.loader._sync_cache_index_conn", raise_locked)
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        search_cached_matches("argentina", cache_dir=tmp_path)
+    assert db_path.is_file()
+
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        sync_cache_index(tmp_path)
+    assert db_path.is_file()

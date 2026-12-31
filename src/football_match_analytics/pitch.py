@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import tempfile
 from pathlib import Path
@@ -95,6 +96,40 @@ def _save_figure_atomic(fig: Figure, output_path: Path | str) -> Path:
     return out_path
 
 
+def _coerce_goal_mask(series: pd.Series) -> pd.Series:
+    """Coerce goal-indicator values to a numpy bool Series without FutureWarning."""
+    if pd.api.types.is_bool_dtype(series):
+        return pd.Series(
+            series.to_numpy(dtype=bool, na_value=False),
+            index=series.index,
+            dtype=bool,
+        )
+    values: list[bool] = []
+    for val in series.tolist():
+        if val is None or pd.isna(val):
+            values.append(False)
+        elif isinstance(val, (bool, np.bool_)):
+            values.append(bool(val))
+        elif isinstance(val, (int, float, np.integer, np.floating)):
+            fval = float(val)
+            values.append(math.isfinite(fval) and fval != 0.0)
+        elif isinstance(val, str):
+            text = val.strip().casefold()
+            if text in ("1", "true", "yes"):
+                values.append(True)
+            elif text in ("0", "false", "no", ""):
+                values.append(False)
+            else:
+                try:
+                    fval = float(text)
+                    values.append(math.isfinite(fval) and fval != 0.0)
+                except ValueError:
+                    values.append(False)
+        else:
+            values.append(bool(val))
+    return pd.Series(values, index=series.index, dtype=bool)
+
+
 def render_shot_map(
     shots_df: pd.DataFrame,
     output_path: Path | str,
@@ -103,7 +138,7 @@ def render_shot_map(
     include_shootout: bool = False,
 ) -> Path:
     """Render an attacking-half dark-mode shot map PNG atomically."""
-    display_shots = shots_df
+    display_shots = shots_df.copy()
     if not include_shootout:
         if "period" in display_shots.columns:
             display_shots = display_shots.loc[~display_shots["period"].eq(5).fillna(False)]
@@ -112,6 +147,14 @@ def render_shot_map(
                 ~display_shots["is_shootout"].eq(True).fillna(False)
             ]
 
+    if not display_shots.empty and {"x", "y"}.issubset(display_shots.columns):
+        x_num = pd.to_numeric(display_shots["x"], errors="coerce").astype(float)
+        y_num = pd.to_numeric(display_shots["y"], errors="coerce").astype(float)
+        finite_xy = np.isfinite(x_num) & np.isfinite(y_num)
+        display_shots = display_shots.loc[finite_xy].copy()
+        display_shots["x"] = x_num.loc[finite_xy]
+        display_shots["y"] = y_num.loc[finite_xy]
+
     fig = Figure(figsize=(8.6, 5.8), dpi=160, facecolor=BG_OUTER)
     FigureCanvasAgg(fig)
     ax = fig.add_subplot(111)
@@ -119,23 +162,21 @@ def render_shot_map(
 
     n_shots = int(len(display_shots))
     is_goal_all = (
-        display_shots["is_goal"].fillna(0).astype(bool)
+        _coerce_goal_mask(display_shots["is_goal"])
         if (n_shots and "is_goal" in display_shots.columns)
         else pd.Series(False, index=display_shots.index, dtype=bool)
     )
     n_goals = int(is_goal_all.sum()) if n_shots else 0
-    total_xg = (
-        float(pd.to_numeric(display_shots[xg_col], errors="coerce").fillna(0.0).sum())
-        if (n_shots and xg_col in display_shots.columns)
-        else 0.0
-    )
+    xg_numeric: pd.Series | None = None
+    if n_shots and xg_col in display_shots.columns:
+        raw_xg = pd.to_numeric(display_shots[xg_col], errors="coerce").astype(float)
+        xg_numeric = raw_xg.where(np.isfinite(raw_xg), np.nan)
+    total_xg = float(xg_numeric.fillna(0.0).sum()) if xg_numeric is not None else 0.0
 
     if n_shots:
         xg_vals = (
-            pd.to_numeric(display_shots[xg_col], errors="coerce")
-            .fillna(0.05)
-            .clip(lower=0.02, upper=1.0)
-            if xg_col in display_shots.columns
+            xg_numeric.fillna(0.05).clip(lower=0.02, upper=1.0)
+            if xg_numeric is not None
             else pd.Series([0.08] * n_shots, index=display_shots.index)
         )
         sizes = 40.0 + xg_vals * 420.0
@@ -223,14 +264,22 @@ def render_calibration_curve(
         label="Perfect calibration",
     )
 
-    y_arr = np.asarray(y_true, dtype=float)
+    y_arr = pd.to_numeric(pd.Series(y_true), errors="coerce").to_numpy(
+        dtype=float, na_value=np.nan
+    )
     plotted = False
     series = [(model_probs, model_label, SHOT_COLOR, "o")]
     if statsbomb_xg is not None:
         series.append((statsbomb_xg, "StatsBomb xG", GOAL_COLOR, "s"))
 
     for raw_probs, label, color, marker in series:
-        p_arr = np.asarray(raw_probs, dtype=float)
+        p_arr = pd.to_numeric(pd.Series(raw_probs), errors="coerce").to_numpy(
+            dtype=float, na_value=np.nan
+        )
+        if len(p_arr) != len(y_arr):
+            raise ValueError(
+                f"Length mismatch for {label}: expected {len(y_arr)}, got {len(p_arr)}"
+            )
         valid = np.isfinite(y_arr) & np.isfinite(p_arr)
         y_valid = y_arr[valid].astype(int)
         p_valid = np.clip(p_arr[valid], 0.0, 1.0)
@@ -294,7 +343,7 @@ def render_xg_timeline(
     ax = fig.add_subplot(111)
     ax.set_facecolor(BG_PITCH)
 
-    shots = shots_df.copy()
+    shots = shots_df.reset_index(drop=True)
     if "period" in shots.columns:
         shots = shots.loc[~shots["period"].eq(5).fillna(False)]
     if "is_shootout" in shots.columns:
@@ -304,17 +353,21 @@ def render_xg_timeline(
         minute_values = (
             shots["minute"] if "minute" in shots.columns else pd.Series(0, index=shots.index)
         )
-        shots["_minute"] = pd.to_numeric(minute_values, errors="coerce").fillna(0)
+        minute_num = pd.to_numeric(minute_values, errors="coerce").astype(float)
+        shots["_minute"] = minute_num.where(np.isfinite(minute_num), 0.0)
         if "second" in shots.columns:
-            seconds = pd.to_numeric(shots["second"], errors="coerce").fillna(0)
-            shots["_minute"] += seconds / 60
+            seconds = pd.to_numeric(shots["second"], errors="coerce").astype(float)
+            shots["_minute"] += seconds.where(np.isfinite(seconds), 0.0) / 60
         xg_values = shots[xg_col] if xg_col in shots.columns else pd.Series(0, index=shots.index)
-        shots["_xg"] = pd.to_numeric(xg_values, errors="coerce").fillna(0)
+        xg_num = pd.to_numeric(xg_values, errors="coerce").astype(float)
+        shots["_xg"] = xg_num.where(np.isfinite(xg_num), 0.0)
         shots["_team"] = (
             shots["team"].fillna("Unknown") if "team" in shots.columns else "Team"
         )
         shots["_goal"] = (
-            shots["is_goal"].fillna(False).astype(bool) if "is_goal" in shots else False
+            _coerce_goal_mask(shots["is_goal"])
+            if "is_goal" in shots.columns
+            else pd.Series(False, index=shots.index, dtype=bool)
         )
         if "period" in shots.columns:
             shots["_period"] = pd.to_numeric(shots["period"], errors="coerce").fillna(1).astype(int)
@@ -413,9 +466,11 @@ def render_pass_network(
 
     positions = pd.DataFrame(columns=["x", "y", "passes"])
     if not completed.empty:
-        completed["x"] = pd.to_numeric(completed["x"], errors="coerce")
-        completed["y"] = pd.to_numeric(completed["y"], errors="coerce")
-        completed = completed.dropna(subset=["player", "x", "y"])
+        completed["x"] = pd.to_numeric(completed["x"], errors="coerce").astype(float)
+        completed["y"] = pd.to_numeric(completed["y"], errors="coerce").astype(float)
+        completed = completed.loc[
+            np.isfinite(completed["x"]) & np.isfinite(completed["y"])
+        ].dropna(subset=["player"])
         if not completed.empty:
             positions = completed.groupby("player").agg(
                 x=("x", "mean"),

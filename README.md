@@ -140,7 +140,7 @@ xG hgb      | train=27 test=9 | brier=0.0015 log_loss=0.0147 roc_auc=1.0
 All checks passed!
 
 > uv run pytest -v
-103 passed in 11.92s
+118 passed in 7.66s
 ```
 
 </details>

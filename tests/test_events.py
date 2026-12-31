@@ -291,3 +291,57 @@ def test_compute_freeze_frame_features_ignores_malformed_and_nonfinite_entries()
     assert feats["defenders_in_triangle"] == 1.0
     assert math.isclose(feats["gk_dist_to_goal"], 1.0, abs_tol=1e-6)
     assert math.isclose(feats["closest_defender_dist"], 6.0, abs_tol=1e-6)
+
+
+def test_malformed_type_and_nonfinite_numeric_fields_do_not_crash() -> None:
+    from football_match_analytics.similarity import build_player_feature_vectors
+    from football_match_analytics.xt import train_xt_grid
+
+    events = [
+        {"type": "Shot", "location": [108.0, 40.0]},
+        {"type": 123, "location": [60.0, 40.0]},
+        {
+            "id": "s-bad-nums",
+            "type": {"name": "Shot"},
+            "period": float("nan"),
+            "minute": float("inf"),
+            "second": "bad",
+            "team": {"name": "Home FC"},
+            "player": {"name": "Striker"},
+            "location": [108.0, 40.0],
+            "shot": {"outcome": {"name": "Goal"}, "statsbomb_xg": "bad"},
+        },
+        {
+            "id": "p-bad-nums",
+            "type": {"name": "Pass"},
+            "period": "bad",
+            "minute": float("nan"),
+            "team": {"name": "Home FC"},
+            "player": {"name": "Midfielder"},
+            "location": [40.0, 40.0],
+            "pass": {"end_location": [60.0, 40.0]},
+        },
+        {
+            "id": "c-bad-nums",
+            "type": {"name": "Carry"},
+            "period": float("inf"),
+            "minute": "bad",
+            "team": {"name": "Home FC"},
+            "player": {"name": "Winger"},
+            "location": [50.0, 40.0],
+            "carry": {"end_location": [65.0, 40.0]},
+        },
+    ]
+    shots = extract_shots(events)
+    assert len(shots) == 1
+    assert shots.iloc[0]["period"] == 1
+    assert shots.iloc[0]["minute"] == 0
+    assert shots.iloc[0]["statsbomb_xg"] == 0.0
+
+    assert len(extract_passes(events)) == 1
+    assert len(extract_carries(events)) == 1
+    assert not summarize_match(events).empty
+    grid, _ = train_xt_grid(events)
+    assert grid.shape == (8, 12)
+    vectors = build_player_feature_vectors(events)
+    assert not vectors.empty
