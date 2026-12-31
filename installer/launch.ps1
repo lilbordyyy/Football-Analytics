@@ -99,17 +99,28 @@ function Resolve-UvPath {
 function Get-SyncFingerprint {
     param([Parameter(Mandatory = $true)][string]$RootDir)
 
-    $parts = [System.Collections.Generic.List[string]]::new()
-    foreach ($name in @('pyproject.toml', 'uv.lock', '.python-version')) {
-        $filePath = Join-Path -Path $RootDir -ChildPath $name
-        if (Test-Path -LiteralPath $filePath -PathType Leaf) {
-            $hash = (Get-FileHash -LiteralPath $filePath -Algorithm SHA256).Hash
-            $parts.Add("${name}:${hash}")
-        } else {
-            $parts.Add("${name}:missing")
+    $sha256 = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $parts = [System.Collections.Generic.List[string]]::new()
+        foreach ($name in @('pyproject.toml', 'uv.lock', '.python-version')) {
+            $filePath = Join-Path -Path $RootDir -ChildPath $name
+            if (Test-Path -LiteralPath $filePath -PathType Leaf) {
+                $stream = [System.IO.File]::OpenRead($filePath)
+                try {
+                    $hashBytes = $sha256.ComputeHash($stream)
+                } finally {
+                    $stream.Dispose()
+                }
+                $hash = [System.BitConverter]::ToString($hashBytes).Replace('-', '')
+                $parts.Add("${name}:${hash}")
+            } else {
+                $parts.Add("${name}:missing")
+            }
         }
+        return ($parts -join '|')
+    } finally {
+        $sha256.Dispose()
     }
-    return ($parts -join '|')
 }
 
 $uvCmd = Resolve-UvPath
