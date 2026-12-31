@@ -466,3 +466,28 @@ def test_similarity_sanitizes_inf_nonfinite_min_minutes_and_malformed_lineup() -
     ]
     built = build_player_feature_vectors(malformed_events)
     assert set(built["player"]) == {"Keeper", "Striker"}
+
+
+def test_load_events_source_skips_dotdirs_and_rejects_metadata_only_cache_root(
+    tmp_path: Path,
+) -> None:
+    cache_root = tmp_path / "cache"
+    (cache_root / "matches" / "43").mkdir(parents=True)
+    (cache_root / "competitions.json").write_text(
+        json.dumps([{"competition_id": 43}]), encoding="utf-8"
+    )
+    (cache_root / "matches" / "43" / "106.json").write_text(
+        json.dumps([{"match_id": 1001}]), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="No event JSON files found"):
+        load_events_source(cache_root)
+
+    events_root = tmp_path / "events_only"
+    (events_root / ".hidden").mkdir(parents=True)
+    (events_root / ".hidden" / "bad.json").write_text("[]", encoding="utf-8")
+    (events_root / "1.json").write_text(
+        json.dumps([{"id": "ok", "type": {"name": "Shot"}}]), encoding="utf-8"
+    )
+    loaded = load_events_source(events_root)
+    assert len(loaded) == 1
+    assert loaded[0][0]["id"] == "ok"

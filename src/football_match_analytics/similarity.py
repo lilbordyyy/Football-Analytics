@@ -19,7 +19,7 @@ from football_match_analytics.events import (
     extract_passes,
     extract_shots,
 )
-from football_match_analytics.loader import load_events_from_file
+from football_match_analytics.loader import INDEX_DB_FILENAME, load_events_from_file
 
 _DEFAULT_EXTRACT_SHOTS = extract_shots
 _DEFAULT_EXTRACT_PASSES = extract_passes
@@ -42,11 +42,20 @@ def load_events_source(source: str | Path | None = None) -> list[list[dict[str, 
 
     if path.is_dir():
         events_dir = path / "events"
-        search_root = events_dir if events_dir.is_dir() else path
+        if events_dir.is_dir():
+            search_root = events_dir
+        elif (
+            (path / "matches").is_dir()
+            or (path / "competitions.json").is_file()
+            or (path / INDEX_DB_FILENAME).is_file()
+        ):
+            raise ValueError(f"No event JSON files found in {path}")
+        else:
+            search_root = path
         files = sorted(
             event_file
             for event_file in search_root.rglob("*.json")
-            if not event_file.name.startswith(".")
+            if not any(part.startswith(".") for part in event_file.relative_to(search_root).parts)
         )
         if not files:
             raise ValueError(f"No event JSON files found in {path}")

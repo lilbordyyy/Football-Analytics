@@ -352,3 +352,40 @@ def test_cli_handles_network_errors_cleanly(tmp_path: Path, capsys) -> None:
     assert code_http == 1
     assert "Traceback" not in captured_http.out
     assert "404" in captured_http.out
+
+
+def test_cli_recovers_corrupt_cache_and_rejects_non_dict_json(tmp_path: Path, capsys) -> None:
+    matches_file = tmp_path / "matches" / "43" / "106.json"
+    matches_file.parent.mkdir(parents=True)
+    matches_file.write_text(
+        json.dumps(
+            [
+                {
+                    "match_id": 3869685,
+                    "match_date": "2022-12-18",
+                    "competition": {"competition_id": 43, "competition_name": "FIFA World Cup"},
+                    "season": {"season_id": 106, "season_name": "2022"},
+                    "home_team": {"home_team_name": "Argentina"},
+                    "away_team": {"away_team_name": "France"},
+                    "home_score": 3,
+                    "away_score": 3,
+                }
+            ]
+        ),
+        encoding="utf-8",
+    )
+    (tmp_path / "cache_index.sqlite").write_bytes(b"corrupt")
+
+    code = main(["search", "Argentina", "--cache-dir", str(tmp_path)])
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "3869685" in captured.out
+    assert "Traceback" not in captured.err
+
+    bad_json = tmp_path / "non_dict.json"
+    bad_json.write_text("[1, 2]", encoding="utf-8")
+    bad_code = main(["analyze", str(bad_json)])
+    bad_captured = capsys.readouterr()
+    assert bad_code == 1
+    assert "Traceback" not in bad_captured.out
+    assert "Traceback" not in bad_captured.err

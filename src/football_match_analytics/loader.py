@@ -33,15 +33,23 @@ def _require_positive_id(name: str, value: int) -> None:
         raise ValueError(f"{name} must be >= 1")
 
 
+def _validate_json_records(data: Any, source: str) -> list[dict[str, Any]]:
+    if (
+        not isinstance(data, list)
+        or not data
+        or not all(isinstance(item, dict) for item in data)
+    ):
+        raise ValueError(f"Expected a non-empty JSON list of objects in {source}")
+    return data
+
+
 def load_events_from_file(path: Path | str) -> list[dict[str, Any]]:
     """Load and validate a StatsBomb JSON array from disk."""
     file_path = Path(path)
     if not file_path.is_file():
         raise FileNotFoundError(f"JSON file not found: {file_path}")
     data = json.loads(file_path.read_text(encoding="utf-8"))
-    if not isinstance(data, list) or not data:
-        raise ValueError(f"Expected a non-empty JSON list in {file_path}")
-    return data
+    return _validate_json_records(data, str(file_path))
 
 
 def _write_json_atomic(path: Path, data: list[dict[str, Any]]) -> None:
@@ -96,9 +104,7 @@ def fetch_json_cached(
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         payload = resp.read().decode("utf-8")
 
-    data = json.loads(payload)
-    if not isinstance(data, list) or not data:
-        raise ValueError(f"Expected a non-empty JSON list from {url}")
+    data = _validate_json_records(json.loads(payload), url)
     _write_json_atomic(target, data)
     return data
 
@@ -149,6 +155,12 @@ def fetch_match_events(
 
 def _index_db_path(cache_dir: Path | str) -> Path:
     return Path(cache_dir) / INDEX_DB_FILENAME
+
+
+def _reset_index_db(db_path: Path) -> None:
+    """Remove a corrupted SQLite cache index and any journal/WAL sidecars."""
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        Path(f"{db_path}{suffix}").unlink(missing_ok=True)
 
 
 def _ensure_index_schema(conn: sqlite3.Connection) -> None:
@@ -217,30 +229,38 @@ def _upsert_matches_index(
         if source_file.is_file():
             st = source_file.stat()
             source_row = (rel_key, st.st_mtime_ns, st.st_size, st.st_ino & _SQLITE_INT64_MAX)
-    conn = sqlite3.connect(db_path)
-    try:
-        with conn:
-            _ensure_index_schema(conn)
-            if rows:
-                conn.executemany(
-                    """
-                    INSERT OR REPLACE INTO matches (
-                        match_id, competition_id, season_id, competition, season,
-                        match_date, home_team, away_team, home_score, away_score
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    rows,
-                )
-            if source_row is not None:
-                conn.execute(
-                    """
-                    INSERT OR REPLACE INTO index_sources (rel_path, mtime_ns, size, ino)
-                    VALUES (?, ?, ?, ?)
-                    """,
-                    source_row,
-                )
-    finally:
-        conn.close()
+    for attempt in range(2):
+        conn = sqlite3.connect(db_path)
+        try:
+            with conn:
+                _ensure_index_schema(conn)
+                if rows:
+                    conn.executemany(
+                        """
+                        INSERT OR REPLACE INTO matches (
+                            match_id, competition_id, season_id, competition, season,
+                            match_date, home_team, away_team, home_score, away_score
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        rows,
+                    )
+                if source_row is not None:
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO index_sources (rel_path, mtime_ns, size, ino)
+                        VALUES (?, ?, ?, ?)
+                        """,
+                        source_row,
+                    )
+            return db_path
+        except sqlite3.DatabaseError:
+            conn.close()
+            if attempt == 0:
+                _reset_index_db(db_path)
+                continue
+            raise
+        finally:
+            conn.close()
     return db_path
 
 
@@ -283,6 +303,7 @@ def _sync_cache_index_conn(
     disk_files = _scan_match_files(base)
     recorded: dict[str, tuple[int, int, int]] | None = None
     try:
+        conn.execute("SELECT 1 FROM matches LIMIT 0")
         recorded = {
             rel_path: (mtime_ns, size, ino)
             for rel_path, mtime_ns, size, ino in conn.execute(
@@ -362,11 +383,19 @@ def sync_cache_index(
     base = Path(cache_dir)
     db_path = _index_db_path(base)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path)
-    try:
-        _sync_cache_index_conn(conn, base, preloaded=preloaded)
-    finally:
-        conn.close()
+    for attempt in range(2):
+        conn = sqlite3.connect(db_path)
+        try:
+            _sync_cache_index_conn(conn, base, preloaded=preloaded)
+            return db_path
+        except sqlite3.DatabaseError:
+            conn.close()
+            if attempt == 0:
+                _reset_index_db(db_path)
+                continue
+            raise
+        finally:
+            conn.close()
     return db_path
 
 
@@ -475,13 +504,22 @@ def search_cached_matches(
         sql += " LIMIT ?"
         params.append(int(limit))
 
-    conn = sqlite3.connect(db_path)
-    try:
-        conn.create_function("py_casefold", 1, _casefold_text)
-        _sync_cache_index_conn(conn, base)
-        rows = conn.execute(sql, params).fetchall()
-    finally:
-        conn.close()
+    rows: list[tuple[Any, ...]] = []
+    for attempt in range(2):
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.create_function("py_casefold", 1, _casefold_text)
+            _sync_cache_index_conn(conn, base)
+            rows = conn.execute(sql, params).fetchall()
+            break
+        except sqlite3.DatabaseError:
+            conn.close()
+            if attempt == 0:
+                _reset_index_db(db_path)
+                continue
+            raise
+        finally:
+            conn.close()
 
     events_dir = base / "events"
     records: list[dict[str, Any]] = []

@@ -527,3 +527,50 @@ def test_fetch_competition_events_deduplicates_match_ids(tmp_path: Path) -> None
 def test_search_cached_matches_rejects_non_positive_limit(tmp_path: Path, bad_limit: int) -> None:
     with pytest.raises(ValueError, match="limit must be >= 1"):
         search_cached_matches("Argentina", cache_dir=tmp_path, limit=bad_limit)
+
+
+def test_corrupt_sqlite_index_rebuilds_automatically(tmp_path: Path) -> None:
+    from football_match_analytics.loader import sync_cache_index
+
+    matches_file = tmp_path / "matches" / "43" / "106.json"
+    matches_file.parent.mkdir(parents=True)
+    matches_file.write_text(json.dumps(_sample_matches_payload()), encoding="utf-8")
+
+    db_path = tmp_path / INDEX_DB_FILENAME
+    db_path.write_bytes(b"corrupted sqlite bytes")
+
+    found = search_cached_matches("argentina", cache_dir=tmp_path)
+    assert list(found["match_id"]) == [1001]
+
+    # Corrupt again and verify sync_cache_index also self-heals
+    db_path.write_bytes(b"not a database")
+    sync_cache_index(tmp_path)
+    assert list(search_cached_matches("croatia", cache_dir=tmp_path)["match_id"]) == [1002]
+
+    # Corrupt index with no cached matches returns an empty DataFrame cleanly
+    matches_file.unlink()
+    db_path.write_bytes(b"corrupted sqlite bytes")
+    assert search_cached_matches("argentina", cache_dir=tmp_path).empty
+
+
+def test_load_and_fetch_reject_non_dict_json_items(tmp_path: Path) -> None:
+    for payload in ("[1, 2]", "[null]"):
+        bad_file = tmp_path / "bad.json"
+        bad_file.write_text(payload, encoding="utf-8")
+        with pytest.raises(ValueError, match="objects"):
+            load_events_from_file(bad_file)
+
+    class _FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self) -> bytes:
+            return b"[1, 2]"
+
+    with patch("football_match_analytics.loader.urllib.request.urlopen", return_value=_FakeResp()):
+        with pytest.raises(ValueError, match="objects"):
+            fetch_json_cached("events/555.json", cache_dir=tmp_path)
+    assert not (tmp_path / "events" / "555.json").exists()
