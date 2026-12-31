@@ -42,6 +42,14 @@ Think of `fma` as a match-day lab in your terminal: download a match or tourname
 
 ## Quick Start
 
+### Windows Installer (Recommended)
+
+1. Download `Football-Analytics-vX.Y.Z-Setup.exe` from [GitHub Releases](https://github.com/lilbordyyy/Football-Analytics/releases) (or the `football-analytics-windows-installer` artifact from [GitHub Actions](https://github.com/lilbordyyy/Football-Analytics/actions/workflows/ci.yml)).
+2. Run the installer. It installs per-user into `%LOCALAPPDATA%\Programs\Football-Analytics` with no admin rights required. If Windows SmartScreen appears on an unsigned build, click **More info** -> **Run anyway**.
+3. Open **Football-Analytics Terminal** from the Start Menu. First launch sets up the `uv` environment automatically, then you can run `fma` commands directly.
+
+### CLI / Source Setup
+
 1. Clone the repository and install dependencies with [uv](https://docs.astral.sh/uv/) (Python 3.11+ required):
 
 ```powershell
@@ -105,6 +113,11 @@ Run `uv sync --extra dev --extra notebooks`, then open it with `uv run jupyter n
 
 **How do I run the linter and tests?**<br>
 Run `uv run ruff check .` and `uv run pytest -v`. Both run offline against `tests/fixtures/sample_match_events.json`.
+
+---
+
+**How do I uninstall it?**<br>
+Open Windows **Installed apps** (or **Add or remove programs**) and uninstall **Football-Analytics**. Your `data/` and `outputs/` folders stay untouched unless you remove them yourself.
 
 </details>
 
