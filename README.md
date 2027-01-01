@@ -30,6 +30,7 @@ Think of `fma` as a match-day lab in your terminal: download a match or tourname
 | `fma search` | ![Offline](https://img.shields.io/badge/Offline-30D158?style=flat&labelColor=0D1117) | Search your local SQLite cache by team, competition, or season (`--refresh` updates `competitions.json`) |
 | `fma analyze` | ![Offline](https://img.shields.io/badge/Offline-30D158?style=flat&labelColor=0D1117) | Print per-team shots, goals, StatsBomb xG, pass accuracy, and progressive passes |
 | `fma train-xg` | ![Offline](https://img.shields.io/badge/Offline-30D158?style=flat&labelColor=0D1117) | Train `logreg`, `hgb` (`HistGradientBoostingClassifier`), or `both` with optional calibration curves |
+| `fma benchmark-xg` | ![Offline](https://img.shields.io/badge/Offline-30D158?style=flat&labelColor=0D1117) | Compare both xG models on held-out matches from a cached competition season |
 | `fma xt` | ![Offline](https://img.shields.io/badge/Offline-30D158?style=flat&labelColor=0D1117) | Score a 12×8 Markov Expected Threat (`xT`) grid across completed passes and carries |
 | `fma shot-map` | ![Offline](https://img.shields.io/badge/Offline-30D158?style=flat&labelColor=0D1117) | Render dark-mode attacking-half shot maps sized by xG and colored by outcome |
 | `fma xg-timeline` | ![Offline](https://img.shields.io/badge/Offline-30D158?style=flat&labelColor=0D1117) | Export cumulative per-team xG timelines across match minutes |
@@ -84,6 +85,24 @@ uv run fma analyze data/raw/events/3869685.json
 > Everything in step 2 works offline out of the box. Step 3 caches downloaded JSON files and your SQLite search index in `data/raw/` (gitignored), so repeat runs need no internet.
 
 ## Guides
+
+### Compare xG models across a season
+
+After caching a season with `fetch-competition`, run the benchmark offline.
+
+```powershell
+uv run fma benchmark-xg --competition-id 43 --season-id 106
+```
+
+Use the same `--cache-dir` for both commands if you moved the cache. A missing
+match list or event file stops the benchmark and prints the fetch command.
+
+The benchmark excludes shootouts and holds out 25% of matches with shots,
+using sorted match IDs and seed 42. Both models train on the same remaining
+matches. The output shows shot counts, Brier score, log loss and ROC-AUC
+(`n/a` when the held-out shots have only one outcome). Each calibration pair
+compares mean predicted xG with the observed goal rate for one nonempty
+probability bin, using ten equal-width bins.
 
 <a id="faq"></a>
 <details>
@@ -150,7 +169,6 @@ All checks passed!
 Contributions are welcome — see [CONTRIBUTING.md](https://github.com/lilbordyyy/.github/blob/main/CONTRIBUTING.md) and browse [open good first issues](https://github.com/lilbordyyy/Football-Analytics/issues?q=is%3Aopen+label%3A%22good+first+issue%22):
 
 - **Add an offline custom fixture shot-map example** ([#41](https://github.com/lilbordyyy/Football-Analytics/issues/41)) — `good first issue`
-- **Multi-match xG benchmarks** — test logistic regression and HGB models on a public StatsBomb competition
 - **New pitch visuals & reports** — extend shot maps, pass networks, or the HTML match dossier
 - **Offline tests & docs** — add edge-case event parsing tests using `tests/fixtures/`
 

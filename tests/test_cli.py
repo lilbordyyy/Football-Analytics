@@ -67,6 +67,67 @@ def _shot_event(period: int, outcome: str) -> dict:
     }
 
 
+def _cache_season(cache: Path, held_out_goals: int = 8) -> list[str]:
+    # Seed 42 holds out match 20 from the four sorted IDs. All features are
+    # identical, so both models must learn the training goal rate of 1/4.
+    matches = cache / "matches" / "7"
+    matches.mkdir(parents=True)
+    events = cache / "events"
+    events.mkdir()
+    ids = [40, 10, 30, 20, 20]
+    (matches / "9.json").write_text(json.dumps([{"match_id": i} for i in ids]))
+    for mid, count in [(10, 8), (20, 16), (30, 24), (40, 32)]:
+        goals = held_out_goals if mid == 20 else count // 4
+        shots = [_shot_event(1, "Goal" if i < goals else "Saved") for i in range(count)]
+        shots.append(_shot_event(5, "Goal"))
+        (events / f"{mid}.json").write_text(json.dumps(shots))
+    return ["benchmark-xg", "--competition-id", "7", "--season-id", "9", "--cache-dir", str(cache)]
+
+
+def test_benchmark_xg_holds_out_whole_matches_offline(tmp_path: Path, capsys) -> None:
+    args = _cache_season(tmp_path)
+    with patch("urllib.request.urlopen", side_effect=AssertionError("unexpected download")):
+        assert main(args) == 0
+    out = capsys.readouterr().out
+    assert "xG logreg" in out and "xG hgb" in out
+    assert out.count("train=64 test=16") == 2
+    assert out.count("brier=0.3125 log_loss=0.837 roc_auc=0.5") == 2
+    assert out.count("0.2500 -> 0.5000") == 2
+    assert not (tmp_path / "cache_index.sqlite").exists()
+
+
+def test_benchmark_xg_single_class_holdout(tmp_path: Path, capsys) -> None:
+    assert main(_cache_season(tmp_path, held_out_goals=0)) == 0
+    out = capsys.readouterr().out
+    assert out.count("roc_auc=n/a") == 2
+    assert out.count("0.2500 -> 0.0000") == 2
+
+
+def test_benchmark_xg_needs_two_matches_and_both_training_classes(tmp_path: Path, capsys) -> None:
+    args = _cache_season(tmp_path)
+    manifest = tmp_path / "matches" / "7" / "9.json"
+    manifest.write_text(json.dumps([{"match_id": 10}]))
+    assert main(args) == 1
+    assert "two matches" in capsys.readouterr().out
+
+    manifest.write_text(json.dumps([{"match_id": 10}, {"match_id": 20}]))
+    for mid in (10, 20):
+        (tmp_path / "events" / f"{mid}.json").write_text(json.dumps([_shot_event(1, "Saved")]))
+    assert main(args) == 1
+    assert "both goals and non-goals" in capsys.readouterr().out
+
+
+def test_benchmark_xg_requires_complete_cache(tmp_path: Path, capsys) -> None:
+    args = _cache_season(tmp_path)
+    with patch("urllib.request.urlopen", side_effect=AssertionError("unexpected download")):
+        for path in ["events/20.json", "matches/7/9.json"]:
+            (tmp_path / path).unlink()
+            assert main(args) == 1
+            out = capsys.readouterr().out
+            assert Path(path).name in out
+            assert "fetch-competition --competition-id 7 --season-id 9" in out
+
+
 def test_cli_analyze_includes_shootout_goals(monkeypatch, capsys) -> None:
     events = [_shot_event(1, "Goal"), _shot_event(5, "Goal")]
     monkeypatch.setattr("football_match_analytics.cli.load_events_from_file", lambda _: events)
