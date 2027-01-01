@@ -14,6 +14,11 @@ _LAZY_IMPORTS: dict[str, tuple[str, str | None]] = {
     "extract_passes": ("football_match_analytics.events", "extract_passes"),
     "extract_shots": ("football_match_analytics.events", "extract_shots"),
     "summarize_match": ("football_match_analytics.events", "summarize_match"),
+    "load_cached_competition_shots": (
+        "football_match_analytics.loader",
+        "load_cached_competition_shots",
+    ),
+    "benchmark_xg": ("football_match_analytics.xg_model", "benchmark_xg"),
     "fetch_competition_events": ("football_match_analytics.loader", "fetch_competition_events"),
     "fetch_competitions": ("football_match_analytics.loader", "fetch_competitions"),
     "fetch_match_events": ("football_match_analytics.loader", "fetch_match_events"),
@@ -100,6 +105,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional PNG output path for the calibration reliability plot.",
     )
+
+    p_bench = sub.add_parser(
+        "benchmark-xg", help="Evaluate both xG models on a cached competition season offline."
+    )
+    p_bench.add_argument("--competition-id", type=int, required=True)
+    p_bench.add_argument("--season-id", type=int, required=True)
+    p_bench.add_argument("--cache-dir", default="data/raw", help="Local cache directory.")
 
     p_fetch = sub.add_parser("fetch", help="Download and cache a StatsBomb match events JSON.")
     p_fetch.add_argument("--match-id", type=int, required=True, help="StatsBomb match ID.")
@@ -210,6 +222,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
 
+def _print_xg_metrics(label: str, metrics: dict[str, Any]) -> None:
+    print(
+        f"xG {label:<8} | train={metrics['n_train']} test={metrics['n_test']} | "
+        f"brier={metrics['brier_score']} log_loss={metrics['log_loss']} "
+        f"roc_auc={metrics['roc_auc']}"
+    )
+
+
 def _dispatch_command(args: argparse.Namespace) -> int:
     if args.command == "analyze":
         events = _resolve("load_events_from_file")(args.events_json)
@@ -249,6 +269,18 @@ def _dispatch_command(args: argparse.Namespace) -> int:
         print(f"Saved pass network to {out_path}")
         return 0
 
+    if args.command == "benchmark-xg":
+        shots = _resolve("load_cached_competition_shots")(
+            args.competition_id, args.season_id, args.cache_dir
+        )
+        for metrics in _resolve("benchmark_xg")(shots):
+            if metrics["roc_auc"] is None:
+                metrics["roc_auc"] = "n/a"
+            _print_xg_metrics(metrics["model_type"], metrics)
+            pairs = (f"{mean:.4f} -> {rate:.4f}" for mean, rate in metrics["calibration"])
+            print("  Held-out calibration (mean xG -> goal rate): " + ", ".join(pairs))
+        return 0
+
     if args.command == "train-xg":
         events = _resolve("load_events_from_file")(args.events_json)
         shots = _resolve("extract_shots")(events)
@@ -267,11 +299,7 @@ def _dispatch_command(args: argparse.Namespace) -> int:
             results = [("logreg", lr_model, lr_metrics), ("hgb", hgb_model, hgb_metrics)]
 
         for label, _, metrics in results:
-            print(
-                f"xG {label:<8} | train={metrics['n_train']} test={metrics['n_test']} | "
-                f"brier={metrics['brier_score']} log_loss={metrics['log_loss']} "
-                f"roc_auc={metrics['roc_auc']}"
-            )
+            _print_xg_metrics(label, metrics)
 
         selected_label, selected_model, _ = results[-1]
         if args.out_model:

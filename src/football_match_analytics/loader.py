@@ -410,6 +410,39 @@ def sync_cache_index(
     return db_path
 
 
+def load_cached_competition_shots(
+    competition_id: int, season_id: int, cache_dir: Path | str = Path("data/raw")
+) -> pd.DataFrame:
+    """Read only the matches listed in the season cache, without fetching or indexing."""
+    import pandas as pd
+
+    from .events import extract_shots
+
+    _require_positive_id("competition_id", competition_id)
+    _require_positive_id("season_id", season_id)
+    base = Path(cache_dir)
+    season = base / "matches" / str(competition_id) / f"{season_id}.json"
+    try:
+        matches = load_events_from_file(season)
+        ids = set()
+        for match in matches:
+            mid = match.get("match_id")
+            if not isinstance(mid, int) or isinstance(mid, bool) or mid < 1:
+                raise ValueError(f"Invalid match_id in {season}")
+            ids.add(mid)
+
+        frames = []
+        for mid in sorted(ids):
+            events = load_events_from_file(base / "events" / f"{mid}.json")
+            frames.append(extract_shots(events).assign(match_id=mid))
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(
+            f"{exc}. Run `fma fetch-competition --competition-id {competition_id} "
+            f"--season-id {season_id} --cache-dir \"{base}\"` first."
+        ) from exc
+    return pd.concat(frames, ignore_index=True)
+
+
 def fetch_competition_events(
     competition_id: int,
     season_id: int,

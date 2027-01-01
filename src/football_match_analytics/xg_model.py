@@ -11,6 +11,7 @@ from typing import Any
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.calibration import calibration_curve
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.impute import SimpleImputer
@@ -161,6 +162,37 @@ def train_xg_model(
         random_state=random_state,
         include_shootout=include_shootout,
     )
+    model, metrics, _ = _fit_and_score(train_df, test_df, model_type, random_state)
+    return model, metrics
+
+
+def benchmark_xg(shots_df: pd.DataFrame, random_state: int = 42) -> list[dict[str, Any]]:
+    """Evaluate both pipelines on the same held-out quarter of whole matches."""
+    shots = _filter_regular_shots(shots_df)
+    match_ids = sorted(shots["match_id"].unique())
+    if len(match_ids) < 2:
+        raise ValueError("Need at least two matches with non-shootout shots to benchmark xG.")
+
+    _, test_ids = train_test_split(match_ids, test_size=0.25, random_state=random_state)
+    held_out = shots["match_id"].isin(test_ids)
+    train_df, test_df = shots.loc[~held_out], shots.loc[held_out]
+    if train_df["is_goal"].nunique() < 2:
+        raise ValueError("Training matches must contain both goals and non-goals.")
+
+    results = []
+    for model_type in MODEL_TYPES:
+        _, metrics, probs = _fit_and_score(train_df, test_df, model_type, random_state)
+        rates, means = calibration_curve(
+            test_df["is_goal"], probs, n_bins=10, strategy="uniform", pos_label=1
+        )
+        metrics["calibration"] = list(zip(means, rates, strict=True))
+        results.append(metrics)
+    return results
+
+
+def _fit_and_score(
+    train_df: pd.DataFrame, test_df: pd.DataFrame, model_type: str, random_state: int
+) -> tuple[Pipeline, dict[str, Any], np.ndarray]:
     x_train = _prepare_features(train_df)
     y_train = train_df["is_goal"].astype(int)
     x_test = _prepare_features(test_df)
@@ -179,7 +211,7 @@ def train_xg_model(
         "n_train": int(len(x_train)),
         "n_test": int(len(x_test)),
     }
-    return model, metrics
+    return model, metrics, probs
 
 
 def predict_xg(model: Pipeline, shots_df: pd.DataFrame) -> pd.Series:
