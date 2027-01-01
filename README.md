@@ -83,6 +83,35 @@ uv run fma analyze data/raw/events/3869685.json
 > [!NOTE]
 > Everything in step 2 works offline out of the box. Step 3 caches downloaded JSON files and your SQLite search index in `data/raw/` (gitignored), so repeat runs need no internet.
 
+### Custom shot-map fixture (offline)
+
+After setup, save this small, fictional StatsBomb-style event array as `custom_events.json`:
+
+```json
+[
+  {
+    "type": {"name": "Shot"}, "period": 1, "location": [108, 40],
+    "team": {"name": "Home FC"}, "player": {"name": "Player A"},
+    "shot": {"outcome": {"name": "Goal"}, "statsbomb_xg": 0.5}
+  },
+  {
+    "type": {"name": "Shot"}, "period": 1, "location": [85, 23],
+    "team": {"name": "Away FC"}, "player": {"name": "Player B"},
+    "shot": {"outcome": {"name": "Saved"}, "statsbomb_xg": 0.2}
+  }
+]
+```
+
+Export just the Home FC shots to a PNG:
+
+```powershell
+uv run fma shot-map custom_events.json --team "Home FC" --out outputs/custom_shots.png
+```
+
+Open `outputs/custom_shots.png` to see the one selected shot. Remove the `--team`
+filter to plot both teams, or save a smaller event array to test another subset.
+No `fma fetch` or network access is needed.
+
 ## Guides
 
 <a id="faq"></a>

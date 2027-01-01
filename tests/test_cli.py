@@ -67,6 +67,46 @@ def _shot_event(period: int, outcome: str) -> dict:
     }
 
 
+def test_cli_custom_fixture_filtered_shot_map(tmp_path: Path, capsys) -> None:
+    import numpy as np
+    from matplotlib.image import imread
+
+    home = {**_shot_event(1, "Goal"), "player": {"name": "Player A"}}
+    away = {
+        **_shot_event(1, "Saved"),
+        "team": {"name": "Away FC"},
+        "player": {"name": "Player B"},
+        "location": [85, 23],
+        "shot": {"outcome": {"name": "Saved"}, "statsbomb_xg": 0.2},
+    }
+    custom = tmp_path / "custom_events.json"
+    filtered = tmp_path / "filtered_events.json"
+    custom.write_text(json.dumps([home, away]), encoding="utf-8")
+    filtered.write_text(json.dumps([home]), encoding="utf-8")
+
+    def render(source: Path, filename: str, *options: str):
+        out = tmp_path / filename
+        assert main(
+            ["shot-map", str(source), "--out", str(out), "--title", "Custom Shots", *options]
+        ) == 0
+        assert "Saved shot map" in capsys.readouterr().out
+        assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+        return imread(out)
+
+    with patch(
+        "football_match_analytics.loader.urllib.request.urlopen",
+        side_effect=AssertionError("Custom fixtures must work offline"),
+    ):
+        selected = render(custom, "selected.png", "--team", "Home FC")
+        expected = render(filtered, "filtered.png")
+        both = render(custom, "both.png")
+
+    # Compare rendered pixels, independent of PNG metadata or visual style.
+    # The CLI filter must behave exactly like a pre-filtered fixture.
+    assert np.array_equal(selected, expected)
+    assert not np.array_equal(selected, both)
+
+
 def test_cli_analyze_includes_shootout_goals(monkeypatch, capsys) -> None:
     events = [_shot_event(1, "Goal"), _shot_event(5, "Goal")]
     monkeypatch.setattr("football_match_analytics.cli.load_events_from_file", lambda _: events)
