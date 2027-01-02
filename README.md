@@ -22,7 +22,7 @@ I built `fma` to explore public StatsBomb Open Data matches locally: xG models, 
 
 ## Highlights
 
-Think of `fma` as a match-day lab in your terminal: download a match or tournament once, then train models, plot pitch charts, and compare players completely offline.
+Download a match or tournament once, then run xG models, pitch charts, and player comparisons completely offline.
 
 | Command | Mode | Purpose |
 | :--- | :--- | :--- |
