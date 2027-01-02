@@ -17,7 +17,7 @@
 
 </div>
 
-Turn public StatsBomb Open Data matches into xG models, Expected Threat grids, dark-mode shot maps, and offline HTML dossiers right on your machine.
+I built `fma` to explore public StatsBomb Open Data matches locally: xG models, Expected Threat grids, dark-mode shot maps, and offline HTML dossiers.
 
 
 ## Highlights
@@ -176,7 +176,7 @@ All checks passed!
 
 ## Contributing
 
-We welcome **substantive contributions only** (real features, bug fixes, and benchmarks — no drive-by micro-edits or minor test PRs). See [CONTRIBUTING.md](https://github.com/lilbordyyy/.github/blob/main/CONTRIBUTING.md) and browse [open `help wanted` issues](https://github.com/lilbordyyy/Football-Analytics/issues?q=is%3Aopen+label%3A%22help+wanted%22):
+Issues, bug reports, and PRs are welcome. Check [CONTRIBUTING.md](https://github.com/lilbordyyy/.github/blob/main/CONTRIBUTING.md) or browse [open `help wanted` issues](https://github.com/lilbordyyy/Football-Analytics/issues?q=is%3Aopen+label%3A%22help+wanted%22) if you want to help out:
 
 - **Multi-match xG benchmarks** ([#43](https://github.com/lilbordyyy/Football-Analytics/issues/43)) — test logistic regression and HGB models on a public StatsBomb competition
 - **New pitch visuals & reports** — extend shot maps, pass networks, or the HTML match dossier
@@ -187,7 +187,5 @@ We welcome **substantive contributions only** (real features, bug fixes, and ben
 
 <a id="license"></a>
 **Built by [lilbordyyy](https://github.com/lilbordyyy)** · [MIT License](LICENSE)
-
-<sub>Built and tested with help from Google Antigravity.</sub>
 
 </div>
